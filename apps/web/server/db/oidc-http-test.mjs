@@ -103,6 +103,15 @@ try {
   res = await request(logs + '/' + id, { token: tokenA, method: 'PATCH', body: { thesis: 'Edited A' } });
   assert.ok(res.ok);
   assert.equal((await res.json()).thesis, 'Edited A');
+  res = await request(logs + '/' + id, { token: tokenA, method: 'PATCH', body: { thesis: null, followUpDate: '2028-02-29' } });
+  assert.ok(res.ok, `clearing a note should succeed, got HTTP ${res.status}`);
+  assert.equal((await res.json()).thesis, '');
+  res = await request(logs + '/' + id, { token: tokenA, method: 'PATCH', body: { followUpDate: '2026-02-29' } });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).data.field, 'followUpDate');
+  res = await request(logs, { token: tokenA, method: 'POST', body: { ...payload, id: randomUUID(), url: 'javascript:alert(1)' } });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).data.field, 'url');
   res = await request(logs + '/' + id, { token: tokenA, method: 'DELETE' });
   assert.ok(res.ok);
   assert.deepEqual((await (await request(logs, { token: tokenB })).json()).map(row => row.title), ['Fixture B']);

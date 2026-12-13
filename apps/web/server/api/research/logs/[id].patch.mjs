@@ -1,27 +1,18 @@
 import { defineEventHandler, readBody, getRouterParam, createError } from 'h3';
 import { mapResearchRow, requireResearchUser, withResearchUser } from '../../../utils/research-db.mjs';
 
-const allowed = ['thesis', 'risk', 'followUpDate'];
-const invalid = () => createError({ statusCode: 400, statusMessage: 'INVALID_REQUEST', data: { code: 'INVALID_REQUEST' } });
-const validText = (value) => value === null || typeof value === 'string';
-const validDate = (value) => validText(value) && (value === null || /^\d{4}-\d{2}-\d{2}$/.test(value));
+import { normalizeResearchPatch } from '../../../utils/research-input.mjs';
 
 export default defineEventHandler(async (event) => {
   requireResearchUser(event);
-  const body = event._body ?? await readBody(event);
-  if (!body || typeof body !== 'object' || Object.keys(body).some((key) => !allowed.includes(key)) || !Object.keys(body).length) throw invalid();
-  if (Object.prototype.hasOwnProperty.call(body, 'thesis') && !validText(body.thesis)) throw invalid();
-  if (Object.prototype.hasOwnProperty.call(body, 'risk') && !validText(body.risk)) throw invalid();
-  if (Object.prototype.hasOwnProperty.call(body, 'followUpDate') && !validDate(body.followUpDate)) throw invalid();
+  const body = normalizeResearchPatch(event._body ?? await readBody(event));
   const id = getRouterParam(event, 'id');
   const row = await withResearchUser(event, async (client, userId) => {
     const updates = [];
     const values = [userId, id];
-    for (const field of allowed) {
-      if (Object.prototype.hasOwnProperty.call(body, field)) {
-        values.push(body[field]);
-        updates.push(`${field === 'followUpDate' ? 'follow_up_date' : field} = $${values.length}`);
-      }
+    for (const [field, value] of Object.entries(body)) {
+      values.push(value);
+      updates.push(`${field === 'followUpDate' ? 'follow_up_date' : field} = $${values.length}`);
     }
     updates.push('updated_at = NOW()');
     const result = await client.query(

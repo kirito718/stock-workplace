@@ -12,7 +12,8 @@
     "db:route-auth": "node server/db/route-auth-contract-test.mjs",
     "db:route-positive": "node server/db/route-positive-integration-test.mjs",
     "db:integration": "node server/db/integration-test.mjs",
-    "db:oidc-http": "node server/db/oidc-http-test.mjs"
+    "db:oidc-http": "node server/db/oidc-http-test.mjs",
+    "db:research-input": "node server/db/research-input-test.mjs"
   },
   "dependencies": {
     "jose": "^6.3.1",

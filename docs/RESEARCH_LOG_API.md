@@ -32,6 +32,9 @@
 - `GET /api/research/logs`：按 `created_at DESC` 返回当前用户日志
 - `POST /api/research/logs`：幂等创建；重复 `id` 返回现有记录
 - `PATCH /api/research/logs/:id`：只允许更新 `thesis`、`risk`、`followUpDate`
+- 创建时要求非空标题、事件类型、来源名和绝对 HTTP(S) 原文链接；不接受带用户名或密码的链接。
+- 复核日期必须是实际存在的 `YYYY-MM-DD` 日历日期；传 `null` 清空日期。观点与反证条件传 `null` 清空为字符串。
+- 输入有误返回 HTTP 400 和 `INVALID_REQUEST`，字段错误带 `data.field`。仅校验链接格式，不代表核验过链接内容。
 - `DELETE /api/research/logs/:id`：删除当前用户自己的记录
 - `GET /api/research/actions`：返回当前用户未完成行动
 - `POST /api/research/actions/:id/complete`：写入完成时间

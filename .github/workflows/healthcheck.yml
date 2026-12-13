@@ -40,7 +40,7 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/touyantai_test
           DB_APP_ROLE: touyantai_app
-        run: npm run db:contract && npm run db:route-auth && npm run db:integration && npm run db:route-positive
+        run: npm run db:contract && npm run db:research-input && npm run db:route-auth && npm run db:integration && npm run db:route-positive
       - name: Verify signed research requests and user isolation over HTTP
         working-directory: apps/web
         env:
