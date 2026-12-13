@@ -5,14 +5,105 @@ useHead({ title: '投研台 · 研究日志', htmlAttrs: { lang: 'zh-CN' } })
 const route = useRoute()
 const auth = ref<{ configured: boolean, signedIn: boolean } | null>(null)
 const entries = ref<ResearchLogEntry[]>([])
+type Draft = { id: string, title: string, code: string, eventType: string, source: string, url: string, thesis: string, risk: string, followUpDate: string }
+const draft = ref<Draft | null>(null)
+const editId = ref<string | null>(null)
+const confirmDelete = ref<string | null>(null)
+const writing = ref(false)
+const notice = ref('')
+const writeError = ref('')
 const busy = ref(true)
 const error = ref('')
 const loginFailed = computed(() => route.query.login === 'failed')
 function safeSource(raw: string) {
+  if (!/^https?:\/\//i.test(raw)) return null
   try {
     const url = new URL(raw)
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null
   } catch { return null }
+}
+function closeDraft() {
+  draft.value = null
+  editId.value = null
+  writeError.value = ''
+}
+function begin(entry?: ResearchLogEntry) {
+  closeDraft()
+  confirmDelete.value = null
+  notice.value = ''
+  editId.value = entry?.id ?? null
+  draft.value = {
+    id: entry?.id ?? crypto.randomUUID(), title: entry?.title ?? '', code: entry?.code ?? '',
+    eventType: entry?.eventType ?? '', source: entry?.source ?? '', url: entry?.url ?? '',
+    thesis: entry?.thesis ?? '', risk: entry?.risk ?? '', followUpDate: entry?.followUpDate?.slice(0, 10) ?? '',
+  }
+}
+const logsApi = '/api/research/logs'
+const logUrl = (id: string) => logsApi + '/' + encodeURIComponent(id)
+function statusOf(cause: unknown) {
+  return (cause as { response?: { status?: number } })?.response?.status
+}
+function writeFailure(cause: unknown, fallback: string) {
+  if (statusOf(cause) === 401) {
+    entries.value = []
+    closeDraft()
+    confirmDelete.value = null
+    if (auth.value) auth.value = { ...auth.value, signedIn: false }
+    error.value = '登录已过期，请重新登录。未确认保存的内容不会自动上传。'
+    return
+  }
+  if (statusOf(cause) === 400) {
+    const field = (cause as { data?: { data?: { field?: string } } })?.data?.data?.field
+    const labels: Record<string, string> = { title: '标题', code: '证券代码', eventType: '事件类型', source: '来源', url: '原文链接', thesis: '研究假设', risk: '反证条件', followUpDate: '复核日期' }
+    writeError.value = field && labels[field] ? `请检查${labels[field]}。` : '请检查必填项和字段格式。'
+  } else if (statusOf(cause) === 404) {
+    writeError.value = '找不到这条记录，可能已在其他窗口删除。'
+  } else { writeError.value = fallback }
+}
+async function saveDraft() {
+  const form = draft.value
+  if (!form || writing.value || busy.value) return
+  const updating = editId.value !== null
+  writeError.value = ''
+  notice.value = ''
+  if (!updating && !safeSource(form.url.trim())) {
+    writeError.value = '原文链接需要以 https:// 或 http:// 开头，不能包含用户名或密码。'
+    return
+  }
+  writing.value = true
+  const notes = { thesis: form.thesis.trim(), risk: form.risk.trim(), followUpDate: form.followUpDate || null }
+  const submission = { ...form, title: form.title.trim(), code: form.code.trim() || null, eventType: form.eventType.trim(),
+    source: form.source.trim(), url: form.url.trim(), ...notes }
+  try {
+    const saved = updating
+      ? await $fetch<ResearchLogEntry>(logUrl(form.id), { method: 'PATCH', body: notes, retry: 0 })
+      : await $fetch<ResearchLogEntry>(logsApi, { method: 'POST', body: submission, retry: 0 })
+    const index = entries.value.findIndex(entry => entry.id === saved.id)
+    if (index < 0) entries.value.unshift(saved)
+    else entries.value.splice(index, 1, saved)
+    notice.value = !updating && Object.entries(submission).some(([key, value]) => saved[key as keyof ResearchLogEntry] !== value)
+      ? '此记录已存在，已显示服务器保存的版本。' : '研究记录已保存。'
+    closeDraft()
+  } catch (cause) { writeFailure(cause, '暂未确认保存。草稿仍在，可以重试。') }
+  finally { writing.value = false }
+}
+async function remove(id: string) {
+  if (confirmDelete.value !== id || writing.value || busy.value) return
+  writeError.value = ''
+  notice.value = ''
+  writing.value = true
+  try {
+    await $fetch(logUrl(id), { method: 'DELETE', retry: 0 })
+    entries.value = entries.value.filter(entry => entry.id !== id)
+    confirmDelete.value = null
+    notice.value = '研究记录已删除。'
+  } catch (cause) {
+    if (statusOf(cause) === 404) {
+      entries.value = entries.value.filter(entry => entry.id !== id)
+      confirmDelete.value = null
+      notice.value = '这条记录已不在你的列表里。'
+    } else writeFailure(cause, '暂未确认删除，可以重试。')
+  } finally { writing.value = false }
 }
 async function refresh() {
   busy.value = true
@@ -20,9 +111,12 @@ async function refresh() {
   try {
     auth.value = await $fetch('/api/auth/status')
     entries.value = auth.value.signedIn ? await $fetch<ResearchLogEntry[]>('/api/research/logs') : []
-  } catch {
+  } catch (cause) {
     entries.value = []
-    error.value = '暂时无法读取研究日志，请重试。'
+    if (statusOf(cause) === 401 && auth.value) {
+      auth.value = { ...auth.value, signedIn: false }
+      error.value = '登录已过期，请重新登录。'
+    } else error.value = '暂时无法读取研究日志，请重试。'
   } finally { busy.value = false }
 }
 async function signOut() {
@@ -30,6 +124,9 @@ async function signOut() {
   try {
     await $fetch('/api/auth/logout', { method: 'POST' })
     entries.value = []
+    closeDraft()
+    confirmDelete.value = null
+    notice.value = ''
     if (auth.value) auth.value = { ...auth.value, signedIn: false }
     error.value = ''
   } catch { error.value = '退出未完成，请重试。' }
@@ -56,8 +153,33 @@ onMounted(refresh)
       <section v-else aria-labelledby="records">
         <div class="toolbar">
           <h2 id="records">我的记录</h2>
-          <button type="button" :disabled="busy" @click="signOut">退出</button>
+          <div class="controls">
+            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="begin()">新建记录</button>
+            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="signOut">退出</button>
+          </div>
         </div>
+        <p v-if="notice" role="status">{{ notice }}</p>
+        <form v-if="draft" class="editor" @submit.prevent="saveDraft">
+          <h3>{{ editId ? '编辑复核内容' : '新建研究记录' }}</h3>
+          <fieldset :disabled="writing || busy">
+            <template v-if="!editId">
+              <label>标题 <input v-model="draft.title" required maxlength="500"></label>
+              <label>证券代码（选填） <input v-model="draft.code" maxlength="32"></label>
+              <label>事件类型 <input v-model="draft.eventType" required maxlength="100"></label>
+              <label>来源 <input v-model="draft.source" required maxlength="100"></label>
+              <label>原文链接 <input v-model="draft.url" type="url" required maxlength="2048" placeholder="https://"></label>
+            </template>
+            <p v-else>{{ draft.title }}</p>
+            <label>研究假设 <textarea v-model="draft.thesis" rows="3" maxlength="4000" /></label>
+            <label>反证条件 <textarea v-model="draft.risk" rows="3" maxlength="4000" /></label>
+            <label>复核日期 <input v-model="draft.followUpDate" type="date"></label>
+            <div class="controls">
+              <button type="submit">{{ writing ? '保存中…' : '保存记录' }}</button>
+              <button type="button" @click="closeDraft">取消编辑</button>
+            </div>
+          </fieldset>
+          <p v-if="writeError" role="alert">{{ writeError }}</p>
+        </form>
         <p v-if="!busy && !error && entries.length === 0">这个账号还没有研究记录。</p>
         <article v-for="entry in entries" :key="entry.id">
           <p class="label">{{ [entry.code, entry.eventType, entry.source].filter(Boolean).join(' · ') }}</p>
@@ -66,6 +188,16 @@ onMounted(refresh)
           <p v-if="entry.thesis"><strong>研究假设：</strong>{{ entry.thesis }}</p>
           <p v-if="entry.risk"><strong>反证条件：</strong>{{ entry.risk }}</p>
           <p v-if="entry.followUpDate"><strong>复核日期：</strong>{{ entry.followUpDate.slice(0, 10) }}</p>
+          <div v-if="confirmDelete === entry.id" class="controls">
+            <p>确定删除这条研究记录？</p>
+            <button type="button" :disabled="writing" @click="remove(entry.id)">确认删除</button>
+            <button type="button" :disabled="writing" @click="confirmDelete = null; writeError = ''">取消删除</button>
+            <p v-if="writeError" role="alert">{{ writeError }}</p>
+          </div>
+          <div v-else class="controls">
+            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="begin(entry)">编辑</button>
+            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="confirmDelete = entry.id; notice = ''">删除</button>
+          </div>
         </article>
       </section>
     </template>
@@ -81,4 +213,10 @@ article { border-top: 1px solid #d4e0e2; padding: 1rem 0; overflow-wrap: anywher
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 button, .button { display: inline-block; padding: .4rem .8rem; border: 1px solid #24626b; color: #174652; border-radius: .3rem; background: white; font: inherit; }
 a { color: #174652; }
+.controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.editor { border: 1px solid #d4e0e2; border-radius: .4rem; padding: 1rem; margin: 1rem 0; }
+fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+label { display: grid; gap: .25rem; margin: .65rem 0; }
+input, textarea { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; padding: .35rem .5rem; }
+button:disabled { opacity: .55; }
 </style>
