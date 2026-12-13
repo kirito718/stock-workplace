@@ -29,6 +29,10 @@ let researchLog = storage.get(STORAGE_KEYS.researchLog, []);
 let actionState = storage.get(STORAGE_KEYS.actionState, {});
 const httpConfig = window.TOUYANTAI_CONFIG || { quoteEndpoint: '', newsEndpoint: '' };
 let demoNews = null;
+let activeNews = [];
+let refreshVersion = 0;
+const { asEvidenceUrl, asEvidenceDate, reviewEvidence } = window.TouyantaiResearchReview;
+const marketDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
 const demoStockFixtures = stocks.map((stock) => ({ ...stock, reasons: [...stock.reasons], filter: [...stock.filter] }));
 const announcementFixtures = [
   { code: '600519', issuer: '贵州茅台', eventType: '业绩披露', severity: 'high', source: '上交所', publishedAt: '2026-10-31', url: 'https://www.sse.com.cn/assortment/stock/list/info/announcement/index.shtml?productId=600519', title: '贵州茅台：前三季度经营数据与业绩说明会安排', body: '公司披露前三季度经营数据，并公告业绩说明会安排。建议跟踪收入、利润增速与渠道库存变化。' },
@@ -36,9 +40,9 @@ const announcementFixtures = [
   { code: '000858', issuer: '五粮液', eventType: '股东增持', severity: 'high', source: '巨潮资讯', publishedAt: '2026-10-29', url: 'https://www.cninfo.com.cn/new/commonUrl?pageOfSearch', title: '五粮液：控股股东累计增持 36,949,691 股', body: '控股股东在区间内累计增持约 0.95% 股份，属于需要跟踪的股东行为事件。' },
   { code: '601318', issuer: '中国平安', eventType: '治理变动', severity: 'medium', source: '上交所', publishedAt: '2026-10-16', url: 'https://www.sse.com.cn/disclosure/listedinfo/announcement/index.shtml?productId=601318', title: '中国平安：非执行董事辞任', body: '公司披露非执行董事辞任，建议核对治理影响及后续董事会安排。' }
 ];
-function normalizeAnnouncement(item, index = 0) {
-  const fixture = announcementFixtures.find((entry) => item.code && String(entry.code) === String(item.code)) || announcementFixtures.find((entry) => item.title && item.title.includes(entry.issuer));
-  return { ...item, code: item.code || fixture?.code || '', issuer: item.issuer || fixture?.issuer || '', eventType: item.eventType || fixture?.eventType || item.category || '资讯', severity: item.severity || fixture?.severity || 'low', source: item.source || fixture?.source || '公开信息聚合', publishedAt: item.publishedAt || fixture?.publishedAt || item.time || '', url: item.url || fixture?.url || '', parserStatus: item.parserStatus || 'normalized', id: item.id || `${item.code || fixture?.code || 'news'}-${index}-${String(item.title || '').slice(0, 12)}` };
+function normalizeAnnouncement(item, index = 0, useFixture = false) {
+  const fixture = useFixture && (announcementFixtures.find((entry) => item.code && String(entry.code) === String(item.code)) || announcementFixtures.find((entry) => item.title && item.title.includes(entry.issuer)));
+  return { ...item, code: item.code || fixture?.code || '', issuer: item.issuer || fixture?.issuer || '', eventType: item.eventType || fixture?.eventType || item.category || '资讯', severity: item.severity || fixture?.severity || 'low', source: item.source || fixture?.source || '公开信息聚合', publishedAt: item.publishedAt || fixture?.publishedAt || '', url: item.url || fixture?.url || '', parserStatus: item.parserStatus || 'normalized', id: item.id || `${item.code || fixture?.code || 'news'}-${index}-${String(item.title || '').slice(0, 12)}` };
 }
 const providers = {
   demo: {
@@ -108,8 +112,8 @@ function normalizeHttpNews(row, index) {
 
 function normalizeCninfoNews(row, index) {
   const timestamp = Number(row.announcementTime);
-  const publishedAt = Number.isFinite(timestamp) ? new Date(timestamp).toISOString().slice(0, 10) : '';
-  const url = row.adjunctUrl ? `https://static.cninfo.com.cn/${String(row.adjunctUrl).replace(/^\//, '')}` : 'https://www.cninfo.com.cn/new/index';
+  const publishedAt = row.announcementTime != null && timestamp > 0 && timestamp <= 8.64e15 ? marketDate.format(timestamp) : '';
+  const url = row.adjunctUrl ? `https://static.cninfo.com.cn/${String(row.adjunctUrl).replace(/^\//, '')}` : '';
   const title = row.announcementTitle || '巨潮资讯公告';
   const highImpact = /业绩|回购|增持|减持|重大|风险|诉讼|停牌|终止上市|控制权|分红|质押/.test(title);
   return normalizeAnnouncement({ id: `cninfo-${row.announcementId || `${row.secCode}-${publishedAt}-${title}`}`, code: row.secCode, issuer: row.secName, time: publishedAt || '刚刚', publishedAt, category: '公告', eventType: highImpact ? '重点公告' : '上市公司公告', severity: highImpact ? 'high' : 'medium', title, body: '公告来自巨潮资讯公开查询接口，请打开原文核验完整内容。', source: '巨潮资讯', url, parserStatus: 'official-public-endpoint' }, index);
@@ -118,7 +122,8 @@ function normalizeCninfoNews(row, index) {
 const els = {
   body: document.getElementById('watchlistBody'), search: document.getElementById('stockSearch'), globalSearch: document.getElementById('globalSearch'), metricFilter: document.getElementById('metricFilter'), providerSelect: document.getElementById('providerSelect'), dataStatus: document.getElementById('dataStatus'), aiName: document.getElementById('aiStockName'), aiScore: document.getElementById('aiScore'), aiSignal: document.getElementById('aiSignal'), aiCopy: document.getElementById('aiSignalCopy'), aiSource: document.getElementById('aiSource'), reasons: document.getElementById('reasonList'), aiTabContent: document.getElementById('aiTabContent'), chartName: document.getElementById('chartStockName'), chartPrice: document.getElementById('chartPrice'), portfolioBody: document.getElementById('portfolioBody'), toast: document.getElementById('toast'), modal: document.getElementById('modalBackdrop'), newsModal: document.getElementById('newsModal'), watchModal: document.getElementById('watchModal'), portfolioModal: document.getElementById('portfolioModal')
 };
-demoNews = Array.from(document.querySelectorAll('.news-item')).map((item, index) => normalizeAnnouncement({ time: item.querySelector('.news-time')?.textContent || '刚刚', category: item.dataset.newsCategory || '资讯', title: item.dataset.newsTitle || item.querySelector('.news-title')?.textContent || '', body: item.dataset.newsBody || '' }, index));
+demoNews = Array.from(document.querySelectorAll('.news-item')).map((item, index) => normalizeAnnouncement({ time: item.querySelector('.news-time')?.textContent || '刚刚', category: item.dataset.newsCategory || '资讯', title: item.dataset.newsTitle || item.querySelector('.news-title')?.textContent || '', body: item.dataset.newsBody || '' }, index, true));
+activeNews = demoNews;
 let activeFilter = 'all';
 let activeMetric = 'all';
 let activeAiTab = 'conclusion';
@@ -218,36 +223,63 @@ function renderResearchLog() {
     list.innerHTML = '<div class="empty-state">还没有研究记录，从公告详情点击“加入研究日志”开始。</div>';
     return;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = marketDate.format();
   list.innerHTML = researchLog.map((item) => {
-    const overdue = item.followUpDate && item.followUpDate < today;
-    return `<article class="research-item ${overdue ? 'is-overdue' : ''}"><div class="research-item-top"><div><span class="research-code">${escapeHtml(item.code || '未关联')}</span><h3>${escapeHtml(item.title || '未命名事件')}</h3></div><span class="research-status">${overdue ? '待复核' : `复核 ${escapeHtml(item.followUpDate || '待定')}`}</span></div><div class="research-meta">${escapeHtml(item.eventType || '资讯')} · ${escapeHtml(item.source || '公开信息聚合')} ${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">原文 ↗</a>` : ''}</div><div class="research-fields"><label>我的观点<textarea data-log-id="${escapeHtml(item.id)}" data-log-field="thesis">${escapeHtml(item.thesis || '')}</textarea></label><label>风险 / 反例<textarea data-log-id="${escapeHtml(item.id)}" data-log-field="risk">${escapeHtml(item.risk || '')}</textarea></label></div><div class="research-item-foot"><span>记录于 ${new Date(item.createdAt || Date.now()).toLocaleDateString('zh-CN')}</span><button class="subtle-btn research-save" data-log-id="${escapeHtml(item.id)}">保存判断</button></div></article>`;
+    const day = asEvidenceDate(item.followUpDate);
+    const overdue = day && day < today;
+    const url = asEvidenceUrl(item.url);
+    const publishedAt = asEvidenceDate(item.publishedAt);
+    const review = reviewEvidence(item);
+    const reviewCopy = review.state === 'demo' ? '演示练习 · 不计入证据' : review.state === 'ready' ? '材料齐全 · 待人工复核' : `待补：${review.missing.join('、')}`;
+    const origin = ({ demo: '演示数据', cninfo: '巨潮公开接口', http: '配置的 HTTP 来源' })[item.evidenceKind] || '旧记录 · 来源未标记';
+    const logId = escapeHtml(item.id);
+    return `<article class="research-item ${overdue ? 'is-overdue' : ''}">
+      <div class="research-item-top">
+        <div><span class="research-code">${escapeHtml(item.code || '未关联')}</span><h3>${escapeHtml(item.title || '未命名事件')}</h3></div>
+        <span class="research-status">${overdue ? '已到期' : `复核 ${day || '待定'}`}</span>
+      </div>
+      <div class="research-meta">${escapeHtml(origin)} · ${escapeHtml(item.source || '来源未填')} · 披露日期：${publishedAt || '未提供'} ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">打开来源 ↗</a>` : ''}</div>
+      <p class="research-evidence" data-evidence-state="${review.state}">${escapeHtml(reviewCopy)}</p>
+      <div class="research-fields">
+        <label>研究假设<textarea data-log-id="${logId}" data-log-field="thesis" placeholder="哪些公开数据能验证这个判断？">${escapeHtml(item.thesis || '')}</textarea></label>
+        <label>反证条件<textarea data-log-id="${logId}" data-log-field="risk" placeholder="看到什么结果，你会放弃这个判断？">${escapeHtml(item.risk || '')}</textarea></label>
+        <label>复核日期<input type="date" data-log-id="${logId}" data-log-field="followUpDate" value="${day}"></label>
+      </div>
+      <div class="research-item-foot"><span>记录于 ${new Date(item.createdAt || Date.now()).toLocaleDateString('zh-CN')}</span><button class="subtle-btn research-save" data-log-id="${logId}">保存判断</button></div>
+    </article>`;
   }).join('');
-  list.querySelectorAll('textarea').forEach((input) => input.addEventListener('change', () => {
+  list.querySelectorAll('[data-log-field]').forEach((input) => input.addEventListener('input', () => {
     const entry = researchLog.find((item) => item.id === input.dataset.logId);
     if (entry) { entry[input.dataset.logField] = input.value; storage.set(STORAGE_KEYS.researchLog, researchLog); }
   }));
-  list.querySelectorAll('.research-save').forEach((button) => button.addEventListener('click', () => { storage.set(STORAGE_KEYS.researchLog, researchLog); showToast('研究判断已保存'); }));
+  list.querySelectorAll('.research-save').forEach((button) => button.addEventListener('click', () => {
+    storage.set(STORAGE_KEYS.researchLog, researchLog);
+    const id = button.dataset.logId;
+    renderResearchLog();
+    renderActionPlan();
+    Array.from(list.querySelectorAll('.research-save')).find((item) => item.dataset.logId === id)?.focus();
+    showToast('研究判断已保存');
+  }));
 }
 
 function renderDailyReview() {
   const strip = document.getElementById('reviewStrip');
   if (!strip) return;
-  const items = Array.isArray(demoNews) ? demoNews.map((item, index) => normalizeAnnouncement(item, index)) : [];
+  const items = activeNews;
   const high = items.filter((item) => item.severity === 'high').length;
   const logged = new Set(researchLog.map((item) => item.id));
   const pending = items.filter((item) => !logged.has(item.id)).length;
-  const due = researchLog.filter((item) => item.followUpDate && item.followUpDate <= new Date().toISOString().slice(0, 10)).length;
+  const due = researchLog.filter((item) => item.followUpDate && item.followUpDate <= marketDate.format()).length;
   strip.innerHTML = `<div class="review-card"><span>重点事件</span><strong>${high}</strong><small>高影响公告</small></div><div class="review-card"><span>待跟进</span><strong>${pending}</strong><small>尚未加入日志</small></div><div class="review-card ${due ? 'review-alert' : ''}"><span>今日复核</span><strong>${due}</strong><small>${due ? '建议优先处理' : '暂无逾期任务'}</small></div>`;
 }
 
 function renderActionPlan() {
   const list = document.getElementById('actionList');
   if (!list) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = marketDate.format();
   const logged = new Set(researchLog.map((item) => item.id));
   const actions = [];
-  (Array.isArray(demoNews) ? demoNews : []).map((item, index) => normalizeAnnouncement(item, index)).filter((item) => item.severity === 'high' && !logged.has(item.id)).slice(0, 3).forEach((item) => actions.push({ id: `news:${item.id}`, tone: 'urgent', label: '先核验', text: `${item.issuer || item.code || '未关联标的'} · ${item.title}`, hint: '打开公告详情并加入研究日志', target: 'news', targetId: item.id }));
+  activeNews.filter((item) => item.severity === 'high' && !logged.has(item.id)).slice(0, 3).forEach((item) => actions.push({ id: `news:${item.id}`, tone: 'urgent', label: '先核验', text: `${item.issuer || item.code || '未关联标的'} · ${item.title}`, hint: '打开公告详情并加入研究日志', target: 'news', targetId: item.id }));
   researchLog.filter((item) => item.followUpDate && item.followUpDate <= today).slice(0, 3).forEach((item) => actions.push({ id: `log:${item.id}`, tone: 'review', label: '待复核', text: `${item.code || '未关联标的'} · ${item.title}`, hint: `复核日期 ${item.followUpDate}`, target: 'research', targetId: item.id }));
   const openActions = actions.filter((item) => !actionState[item.id]);
   if (!openActions.length) {
@@ -276,17 +308,17 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 }
 
-function renderNewsItems(items, sourceLabel = 'HTTP API') {
+function renderNewsItems(items, sourceLabel, providerId) {
   const tagClasses = { 公告: 'blue-tag', 行业: 'amber-tag', 机构: 'purple-tag', 资金: 'green-tag' };
   const list = document.getElementById('newsList');
   const normalizedItems = items.map((item, index) => normalizeAnnouncement(item, index));
   list.innerHTML = normalizedItems.length ? normalizedItems.map((item) => {
     const category = item.category || '资讯';
-    return `<button class="news-item" data-news-id="${escapeHtml(item.id)}" data-news-code="${escapeHtml(item.code)}" data-news-category="${escapeHtml(category)}" data-news-event="${escapeHtml(item.eventType)}" data-news-severity="${escapeHtml(item.severity)}" data-news-source="${escapeHtml(item.source)}" data-news-url="${escapeHtml(item.url)}" data-news-parser="${escapeHtml(item.parserStatus)}" data-news-published="${escapeHtml(item.publishedAt || item.time)}" data-news-title="${escapeHtml(item.title)}" data-news-body="${escapeHtml(item.body)}"><span class="news-time">${escapeHtml(item.time || item.publishedAt || '刚刚')}</span><span class="news-tag ${tagClasses[category] || 'blue-tag'}">${escapeHtml(category)}</span><span class="news-title">${escapeHtml(item.title)}</span><span class="news-arrow">↗</span></button>`;
+    return `<button class="news-item" data-news-id="${escapeHtml(item.id)}" data-news-origin="${escapeHtml(providerId)}" data-news-code="${escapeHtml(item.code)}" data-news-category="${escapeHtml(category)}" data-news-event="${escapeHtml(item.eventType)}" data-news-severity="${escapeHtml(item.severity)}" data-news-source="${escapeHtml(item.source)}" data-news-url="${escapeHtml(item.url)}" data-news-parser="${escapeHtml(item.parserStatus)}" data-news-published="${escapeHtml(item.publishedAt)}" data-news-title="${escapeHtml(item.title)}" data-news-body="${escapeHtml(item.body)}"><span class="news-time">${escapeHtml(item.time || item.publishedAt || '刚刚')}</span><span class="news-tag ${tagClasses[category] || 'blue-tag'}">${escapeHtml(category)}</span><span class="news-title">${escapeHtml(item.title)}</span><span class="news-arrow">↗</span></button>`;
   }).join('') : '<div class="empty-state">接口返回 0 条资讯</div>';
   document.getElementById('newsCount').textContent = `${items.length} 条`;
   document.querySelector('.news-footer').innerHTML = `<span class="source-dot"></span>来源：${escapeHtml(sourceLabel)} <span class="source-time">${dataUpdatedAt}</span>`;
-  demoNews = normalizedItems;
+  activeNews = normalizedItems;
   renderDailyReview();
   renderActionPlan();
   bindNewsItems();
@@ -300,25 +332,28 @@ function setDataStatus(text, state = 'ready') {
 }
 
 async function refreshData(providerId = currentProvider) {
+  const version = ++refreshVersion;
   currentProvider = providerId;
   const provider = providers[providerId] || providers.demo;
   setDataStatus('数据加载中…', 'loading');
   try {
     const result = await provider.load();
+    if (version !== refreshVersion) return;
     if (!Array.isArray(result.stocks) || !result.stocks.length) throw new Error('数据源返回空结果。');
     stocks.splice(0, stocks.length, ...result.stocks);
     dataUpdatedAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
     persistWorkspace();
     renderWatchlist();
     renderPortfolio();
-    if (Array.isArray(result.news)) renderNewsItems(result.news, result.source);
-    else if (providerId === 'http') renderNewsItems([], 'HTTP API 未配置 newsEndpoint');
+    if (Array.isArray(result.news)) renderNewsItems(result.news, result.source, providerId);
+    else if (providerId === 'http') renderNewsItems([], 'HTTP API 未配置 newsEndpoint', providerId);
     selectStock(stocks[0].code, false);
     setDataStatus(`${provider.label} · ${providerId === 'demo' ? '非实时样例' : '已更新'} · ${dataUpdatedAt}`);
     showToast(`${provider.label}已更新 · ${dataUpdatedAt}`);
   } catch (error) {
+    if (version !== refreshVersion) return;
     setDataStatus(`数据源不可用 · ${dataUpdatedAt}`, 'error');
-    if (providerId === 'http') renderNewsItems([], 'HTTP API 不可用');
+    if (providerId === 'http') renderNewsItems([], 'HTTP API 不可用', providerId);
     showToast(error.message || '数据刷新失败，已保留上次数据');
     if (providerId !== 'demo') { els.providerSelect.value = currentProvider; }
   }
@@ -383,13 +418,15 @@ function bindNewsItems() {
     document.getElementById('newsModalLog').dataset.newsEvent = item.dataset.newsEvent || item.dataset.newsCategory || '资讯';
     document.getElementById('newsModalLog').dataset.newsSource = item.dataset.newsSource || '公开信息聚合';
     document.getElementById('newsModalLog').dataset.newsUrl = item.dataset.newsUrl || '';
+    document.getElementById('newsModalLog').dataset.newsOrigin = item.dataset.newsOrigin || 'demo';
+    document.getElementById('newsModalLog').dataset.newsPublished = item.dataset.newsPublished || '';
     els.newsModal.hidden = false;
   }));
 }
 bindNewsItems();
 document.getElementById('newsModalLog').addEventListener('click', (event) => {
   const button = event.currentTarget;
-  const entry = { id: button.dataset.newsId || `log-${Date.now()}`, code: button.dataset.newsCode || '', title: button.dataset.newsTitle || '', eventType: button.dataset.newsEvent || '资讯', source: button.dataset.newsSource || '公开信息聚合', url: button.dataset.newsUrl || '', thesis: '待补充：这条公告对投资判断意味着什么？', risk: '待补充：需要验证的风险与反例。', followUpDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), createdAt: new Date().toISOString() };
+  const entry = { id: button.dataset.newsId || `log-${Date.now()}`, code: button.dataset.newsCode || '', title: button.dataset.newsTitle || '', eventType: button.dataset.newsEvent || '资讯', source: button.dataset.newsSource || '公开信息聚合', url: asEvidenceUrl(button.dataset.newsUrl), evidenceKind: button.dataset.newsOrigin, publishedAt: button.dataset.newsPublished || '', thesis: '', risk: '', followUpDate: marketDate.format(Date.now() + 7 * 86400000), createdAt: new Date().toISOString() };
   const existing = researchLog.find((item) => item.id === entry.id);
   if (!existing) { researchLog.unshift(entry); storage.set(STORAGE_KEYS.researchLog, researchLog); showToast('已加入研究日志，7 天后复核'); }
   else showToast('这条公告已在研究日志中');
@@ -486,4 +523,8 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { 
 
 renderWatchlist();
 renderPortfolio();
-setDataStatus(`${providers[currentProvider]?.label || '演示数据'} · ${currentProvider === 'demo' ? '非实时样例' : '已更新'} · ${dataUpdatedAt}`);
+if (currentProvider === 'demo') {
+  setDataStatus(`演示数据 · 非实时样例 · ${dataUpdatedAt}`);
+} else {
+  refreshData(currentProvider);
+}

@@ -11,9 +11,11 @@
     "db:contract": "node server/db/contract-test.mjs",
     "db:route-auth": "node server/db/route-auth-contract-test.mjs",
     "db:route-positive": "node server/db/route-positive-integration-test.mjs",
-    "db:integration": "node server/db/integration-test.mjs"
+    "db:integration": "node server/db/integration-test.mjs",
+    "db:oidc-http": "node server/db/oidc-http-test.mjs"
   },
   "dependencies": {
+    "jose": "^6.3.1",
     "nuxt": "^3.15.4",
     "pg": "^8.13.1",
     "vue": "^3.5.13"

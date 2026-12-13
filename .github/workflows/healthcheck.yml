@@ -41,6 +41,13 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/touyantai_test
           DB_APP_ROLE: touyantai_app
         run: npm run db:contract && npm run db:route-auth && npm run db:integration && npm run db:route-positive
+      - name: Verify signed research requests and user isolation over HTTP
+        working-directory: apps/web
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/touyantai_test
+          DB_APP_ROLE: touyantai_app
+          NUXT_TELEMETRY_DISABLED: '1'
+        run: npm run build && npm run db:oidc-http
   healthcheck:
     runs-on: ubuntu-latest
     steps:
@@ -51,6 +58,7 @@ jobs:
       - name: Syntax checks
         run: |
           node --check app.js
+          node --test research-review.test.mjs
           node --check server.mjs
           node --check healthcheck.mjs
           bash -n start-workbench.sh
@@ -85,10 +93,3 @@ jobs:
             sleep 1
           done
           test "$(curl --silent --dump-header - -X OPTIONS http://127.0.0.1:4175/api/cninfo/stocks | grep -i '^access-control-allow-origin:' | tr -d '\r')" = 'Access-Control-Allow-Origin: https://example.test'
-      - name: Build Nuxt vertical slice
-        working-directory: apps/web
-        env:
-          NUXT_TELEMETRY_DISABLED: '1'
-        run: |
-          npm ci
-          npm run build
