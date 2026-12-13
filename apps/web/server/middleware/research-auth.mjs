@@ -1,5 +1,6 @@
-import { createError, defineEventHandler, getRequestHeader, getRequestURL, setResponseHeader } from 'h3';
+import { createError, defineEventHandler, getMethod, getRequestHeader, getRequestURL, setResponseHeader } from 'h3';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { browserIdentity, requireBrowserOrigin } from '../utils/browser-auth.mjs';
 
 const issuer = process.env.RESEARCH_OIDC_ISSUER;
 const audience = process.env.RESEARCH_OIDC_AUDIENCE;
@@ -38,6 +39,14 @@ export default defineEventHandler(async (event) => {
 
   setResponseHeader(event, 'Cache-Control', 'private, no-store');
   const authorization = getRequestHeader(event, 'authorization');
+  if (authorization === undefined) {
+    const userId = await browserIdentity(event);
+    if (userId) {
+      if (!['GET', 'HEAD'].includes(getMethod(event))) requireBrowserOrigin(event);
+      event.context.auth = { userId };
+      return;
+    }
+  }
   const match = /^Bearer +([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(authorization ?? '');
   if (!match) throw invalid(event, Boolean(authorization));
   if (!keyset) throw unavailable();

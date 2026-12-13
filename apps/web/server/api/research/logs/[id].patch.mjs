@@ -16,7 +16,7 @@ export default defineEventHandler(async (event) => {
     }
     updates.push('updated_at = NOW()');
     const result = await client.query(
-      `UPDATE research_entries SET ${updates.join(', ')} WHERE user_id = $1 AND id = $2 RETURNING id, code, title, event_type, source, url, thesis, risk, follow_up_date, created_at, updated_at`,
+      `UPDATE research_entries SET ${updates.join(', ')} WHERE user_id = $1 AND id = $2 RETURNING id, code, title, event_type, source, url, thesis, risk, to_char(follow_up_date, \'YYYY-MM-DD\') AS follow_up_date, created_at, updated_at`,
       values,
     );
     return result.rows[0];

@@ -81,4 +81,23 @@ Nuxt 的 `/api/research/*` 现在验证 `Authorization: Bearer <access_token>`�
 
 HTTP 集成测试使用临时 HTTPS 公钥服务和真实 PostgreSQL，不依赖第三方账号。
 迁移并授予运行角色权限后，在 `apps/web` 执行 `npm run build && npm run db:oidc-http`；
-测试需要 OpenSSL 生成本次测试的 TLS 证书。浏览器登录页面与日志同步不在本变更范围内。
+测试需要 OpenSSL 生成本次测试的 TLS 证书。下面另述浏览器登录。
+
+## 浏览器登录（Nuxt）
+
+仅在配置下列变量后启用。保留现有 Bearer API 客户端，浏览器不保存发行方令牌，也不把旧版浏览器日志自动上传。
+
+| 变量 | 说明 |
+| --- | --- |
+| `RESEARCH_WEB_ORIGIN` | Nuxt 的固定 HTTPS 外部 Origin，例如 `https://research.example.com`，无尾部斜杠 |
+| `RESEARCH_WEB_OIDC_CLIENT_ID` | 组织授权的 OIDC confidential client |
+| `RESEARCH_WEB_OIDC_CLIENT_SECRET` | 该客户端的密钥；令牌接口使用 client_secret_basic |
+| `RESEARCH_WEB_SESSION_KEY` | 随机 32 字节，使用无填充 base64url；所有副本一致，轮换会使旧会话失效 |
+
+在 `RESEARCH_OIDC_ISSUER` 对应的发行方为此客户端精确登记
+`<RESEARCH_WEB_ORIGIN>/api/auth/callback`，要求 HTTPS Discovery、Authorization Code、
+S256 PKCE 和 RS256 签名 ID Token。发行方管理员应限制哪些用户能登录这个客户端。
+应用仍使用发行方和 `sub` 隔离数据。若 issuer 使用 pairwise subject，同一用户在不同客户端的 `sub` 可能不同，
+不要按邮箱自动合并账户。Cookie 只保存加密的流程状态或主体，用 HttpOnly/Secure，写操作校验 Origin。
+登录会话最长 30 分钟且不超过 ID Token 有效期。不自动刷新，也不执行发行方全局退出。
+本地退出清浏览器 Cookie；若需要逐会话撤销，应改用服务器端会话状态。请部署在独立 HTTPS Origin。

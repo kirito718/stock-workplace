@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -23,7 +23,35 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days
   '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
   '-keyout', key, '-out', cert], { stdio: 'ignore' });
 let jwksAvailable = false;
-const issuerServer = createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key) }, (req, res) => {
+const clientId = 'fixtureBrowser';
+const secret = 'fixtureSecret';
+const publicOrigin = 'https://workbench.example.test';
+const grants = new Map();
+const sendJson = (res, value, status = 200) =>
+  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+const issuerServer = createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, res) => {
+  if (req.url === '/.well-known/openid-configuration') return sendJson(res, {
+    issuer, authorization_endpoint: issuer + '/authorize', token_endpoint: issuer + '/token',
+    jwks_uri: issuer + '/jwks', response_types_supported: ['code'], subject_types_supported: ['public'],
+    id_token_signing_alg_values_supported: ['RS256'], code_challenge_methods_supported: ['S256'],
+  });
+  if (req.url === '/token' && req.method === 'POST') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const form = new URLSearchParams(Buffer.concat(chunks).toString());
+    const grant = grants.get(form.get('code'));
+    if (!grant || req.headers.authorization !== 'Basic ' + Buffer.from(clientId + ':' + secret).toString('base64') ||
+        form.get('grant_type') !== 'authorization_code' || form.get('redirect_uri') !== publicOrigin + '/api/auth/callback' ||
+        !form.get('code_verifier') || createHash('sha256').update(form.get('code_verifier')).digest('base64url') !== grant.challenge) {
+      return sendJson(res, { error: 'invalid_grant' }, 400);
+    }
+    grants.delete(form.get('code'));
+    const now = Math.floor(Date.now() / 1000);
+    const content = encode({ alg: 'RS256', kid: 'fixture', typ: 'JWT' }) + '.' +
+      encode({ iss: issuer, sub: grant.sub, aud: clientId, nonce: grant.nonce, iat: now, exp: now + 120 });
+    const token = content + '.' + sign('RSA-SHA256', Buffer.from(content), keys.privateKey).toString('base64url');
+    return sendJson(res, { access_token: 'unused-fixture-token', token_type: 'Bearer', id_token: token });
+  }
   if (req.url !== '/jwks') { res.writeHead(404).end(); return; }
   if (!jwksAvailable) { res.writeHead(503).end(); return; }
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ keys: [jwk] }));
@@ -53,13 +81,15 @@ const server = spawn(process.execPath, ['.output/server/index.mjs'], {
     RESEARCH_OIDC_ISSUER: issuer,
     RESEARCH_OIDC_AUDIENCE: audience,
     RESEARCH_OIDC_JWKS_URL: issuer + '/jwks',
+    RESEARCH_WEB_ORIGIN: publicOrigin, RESEARCH_WEB_OIDC_CLIENT_ID: clientId,
+    RESEARCH_WEB_OIDC_CLIENT_SECRET: secret, RESEARCH_WEB_SESSION_KEY: randomBytes(32).toString('base64url'),
   },
   stdio: ['ignore', 'ignore', 'inherit'],
 });
 const exited = once(server, 'exit');
 const logs = '/api/research/logs';
 const request = (path, { token, body, method = 'GET', headers = {} } = {}) => fetch(base + path, {
-  method,
+  method, redirect: 'manual',
   headers: {
     ...(token ? { Authorization: 'Bearer ' + token } : {}),
     ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -105,7 +135,9 @@ try {
   assert.equal((await res.json()).thesis, 'Edited A');
   res = await request(logs + '/' + id, { token: tokenA, method: 'PATCH', body: { thesis: null, followUpDate: '2028-02-29' } });
   assert.ok(res.ok, `clearing a note should succeed, got HTTP ${res.status}`);
-  assert.equal((await res.json()).thesis, '');
+  const cleared = await res.json();
+  assert.equal(cleared.thesis, '');
+  assert.equal(cleared.followUpDate, '2028-02-29');
   res = await request(logs + '/' + id, { token: tokenA, method: 'PATCH', body: { followUpDate: '2026-02-29' } });
   assert.equal(res.status, 400);
   assert.equal((await res.json()).data.field, 'followUpDate');
@@ -115,6 +147,43 @@ try {
   res = await request(logs + '/' + id, { token: tokenA, method: 'DELETE' });
   assert.ok(res.ok);
   assert.deepEqual((await (await request(logs, { token: tokenB })).json()).map(row => row.title), ['Fixture B']);
+  const auth = '/api/auth';
+  const readCookie = (response, name) => response.headers.getSetCookie().find(c => c.startsWith(name + '='));
+  assert.deepEqual(await (await request(auth + '/status')).json(), { configured: true, signedIn: false });
+  const login = await request(auth + '/login');
+  assert.equal(login.status, 302, await login.clone().text());
+  const authorize = new URL(login.headers.get('location'));
+  assert.equal(authorize.origin, issuer);
+  assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256');
+  const flowSet = readCookie(login, '__Host-stock-login');
+  assert.match(flowSet, /Secure/i);
+  assert.match(flowSet, /HttpOnly/i);
+  const flow = flowSet.split(';')[0];
+  const code = randomUUID();
+  grants.set(code, { sub: b, nonce: authorize.searchParams.get('nonce'), challenge: authorize.searchParams.get('code_challenge') });
+  const callback = auth + '/callback?' + new URLSearchParams({ code, state: authorize.searchParams.get('state') });
+  const failed = await request(auth + '/callback?' + new URLSearchParams({ code, state: 'invalid' }), { headers: { Cookie: flow } });
+  assert.equal(failed.headers.get('location'), '/?login=failed');
+  assert.equal((await request(callback)).headers.get('location'), '/?login=failed');
+  const successful = await request(callback, { headers: { Cookie: flow } });
+  assert.equal(successful.headers.get('location'), '/');
+  const sessionSet = readCookie(successful, '__Host-stock-session');
+  assert.match(sessionSet, /HttpOnly/i);
+  assert.match(sessionSet, /Secure/i);
+  assert.match(sessionSet, /SameSite=Lax/i);
+  const cookie = sessionSet.split(';')[0];
+  const cookieOnly = { Cookie: cookie };
+  assert.deepEqual(await (await request(auth + '/status', { headers: cookieOnly })).json(), { configured: true, signedIn: true });
+  assert.deepEqual((await (await request(logs, { headers: cookieOnly })).json()).map(row => row.title), ['Fixture B']);
+  assert.equal((await request(logs, { method: 'POST', headers: { ...cookieOnly, Origin: 'https://other.test' }, body: payload })).status, 403);
+  assert.equal((await request(logs, { method: 'POST', headers: { ...cookieOnly, Origin: publicOrigin }, body: payload })).status, 200);
+  assert.equal((await request(logs, { headers: { Cookie: cookie + 'x' } })).status, 401);
+  assert.equal((await request(auth + '/logout', { method: 'POST', headers: cookieOnly })).status, 403);
+  const logout = await request(auth + '/logout', { method: 'POST', headers: { ...cookieOnly, Origin: publicOrigin } });
+  assert.equal(logout.status, 200);
+  assert.match(readCookie(logout, '__Host-stock-session'), /(?:Max-Age=0|Expires=Thu, 01 Jan 1970)/i);
+  assert.equal((await request(logs)).status, 401);
+  console.log('Browser OIDC HTTP: PKCE, state, session, origin checks, logout and journal scope passed');
   console.log('OIDC HTTP: signed requests, rejected claims, CRUD and two-user isolation passed');
 } finally {
   server.kill();
