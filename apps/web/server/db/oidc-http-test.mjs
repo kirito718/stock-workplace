@@ -157,6 +157,7 @@ try {
   assert.equal(exportedA.status, 200);
   assert.match(exportedA.headers.get("content-disposition") ?? "", /^attachment;/);
   assert.deepEqual((await exportedA.json()).entries.map(row => row.title), ['Fixture A']);
+  assert.equal((await request(exportUrl, { token: makeToken(a, { exp: 10 }) })).status, 401);
   res = await request(logs + '/' + id, { token: tokenA, method: 'DELETE' });
   assert.ok(res.ok);
   assert.deepEqual((await (await request(logs, { token: tokenB })).json()).map(row => row.title), ['Fixture B']);
@@ -224,6 +225,12 @@ try {
   assert.equal((await request(browserEntry, { method: 'DELETE', headers: cookieOnly })).status, 403);
   assert.equal((await request(browserEntry, { method: 'DELETE', headers: sameOrigin })).status, 200);
   assert.ok(!(await (await request(logs, { headers: cookieOnly })).json()).some(row => row.id === createdId));
+  const freshExport = await request(exportUrl, { headers: cookieOnly });
+  assert.equal(freshExport.status, 200);
+  assert.deepEqual((await freshExport.json()).entries.map(row => row.title), ['Fixture B']);
+  const emptyExport = await request(exportUrl, { token: tokenA });
+  assert.equal(emptyExport.status, 200);
+  assert.deepEqual(await emptyExport.json(), { schemaVersion: 1, entries: [] });
   assert.equal((await request(logs, { headers: { Cookie: cookie + 'x' } })).status, 401);
   assert.equal((await request(auth + '/logout', { method: 'POST', headers: cookieOnly })).status, 403);
   const logout = await request(auth + '/logout', { method: 'POST', headers: { ...cookieOnly, Origin: publicOrigin } });
