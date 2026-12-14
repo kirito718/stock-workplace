@@ -46,7 +46,7 @@ PORT=4173 node healthcheck.mjs
 
 ## Nuxt 渐进迁移
 
-`apps/web/` 是新的 Nuxt vertical slice，当前只承载健康检查和巨潮公开接口代理，不影响根目录 MVP。架构决策和迁移边界见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。后续按“公告 → 研究日志 → 今日行动 → 行情”逐个流程迁移。
+`apps/web/` 是新的 Nuxt vertical slice，已提供巨潮公开接口代理、登录后的 PostgreSQL 研究日志，以及不依赖行情源的合成公告事件研究演示。根目录仍是独立的静态 MVP，不会自动上传本机日志。见[架构与迁移边界](docs/ARCHITECTURE.md)和[预发布验收手册](docs/STAGING_CHECKLIST.md)。
 
 Nuxt slice 的本地构建：
 

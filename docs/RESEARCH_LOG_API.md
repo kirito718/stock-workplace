@@ -43,7 +43,9 @@
 
 日志响应保留 `source`、`publishedAt`、`evidenceKind`、`url`；服务端错误使用稳定的 `code`，不把数据库错误原文返回给客户端。
 
-## localStorage 一次性迁移
+## 旧版 localStorage 日志迁移（未实现）
+
+下面是后续设计，当前 Nuxt 不读旧版浏览器日志、不静默上传，也不自动重放请求。
 
 1. 登录后请求服务端日志。
 2. 若服务端为空且本地存在日志，展示“导入本机研究日志”按钮，不静默上传。
@@ -51,9 +53,9 @@
 4. 迁移失败保留本地数据，并显示失败条数与重试入口。
 5. 服务端可用后，新的写入以服务端为准；离线时继续写本地队列，恢复后按 `id` 重放。
 
-## 实现顺序
+## 原始实现计划与后续工作
 
-1. PostgreSQL + Drizzle schema 与迁移/回滚脚本。
+1. PostgreSQL SQL schema 与迁移/回滚脚本（已实现，不依赖 Drizzle）。
 2. 认证中间件和 `user_id` 注入，拒绝匿名跨用户访问。
 3. Nuxt Nitro CRUD 路由与契约测试。
 4. 前端 repository 层：server-first、localStorage fallback、一次性导入。
