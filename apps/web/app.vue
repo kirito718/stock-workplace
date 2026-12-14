@@ -5,7 +5,7 @@ useHead({ title: '投研台 · 研究日志', htmlAttrs: { lang: 'zh-CN' } })
 const route = useRoute()
 const auth = ref<{ configured: boolean, signedIn: boolean } | null>(null)
 const entries = ref<ResearchLogEntry[]>([])
-type Draft = { id: string, title: string, code: string, eventType: string, source: string, url: string, thesis: string, risk: string, followUpDate: string }
+type Draft = { id: string, title: string, code: string, eventType: string, source: string, url: string, thesis: string, risk: string, followUpDate: string, publishedAt: string, evidenceKind: 'unknown' | 'manual' | 'demo' }
 const draft = ref<Draft | null>(null)
 const editId = ref<string | null>(null)
 const confirmDelete = ref<string | null>(null)
@@ -36,6 +36,7 @@ function begin(entry?: ResearchLogEntry) {
     id: entry?.id ?? crypto.randomUUID(), title: entry?.title ?? '', code: entry?.code ?? '',
     eventType: entry?.eventType ?? '', source: entry?.source ?? '', url: entry?.url ?? '',
     thesis: entry?.thesis ?? '', risk: entry?.risk ?? '', followUpDate: entry?.followUpDate?.slice(0, 10) ?? '',
+    publishedAt: entry?.publishedAt ?? '', evidenceKind: entry?.evidenceKind ?? 'manual',
   }
 }
 const logsApi = '/api/research/logs'
@@ -54,7 +55,7 @@ function writeFailure(cause: unknown, fallback: string) {
   }
   if (statusOf(cause) === 400) {
     const field = (cause as { data?: { data?: { field?: string } } })?.data?.data?.field
-    const labels: Record<string, string> = { title: '标题', code: '证券代码', eventType: '事件类型', source: '来源', url: '原文链接', thesis: '研究假设', risk: '反证条件', followUpDate: '复核日期' }
+    const labels: Record<string, string> = { title: '标题', code: '证券代码', eventType: '事件类型', source: '来源', url: '原文链接', publishedAt: '披露日期', evidenceKind: '证据来源', thesis: '研究假设', risk: '反证条件', followUpDate: '复核日期' }
     writeError.value = field && labels[field] ? `请检查${labels[field]}。` : '请检查必填项和字段格式。'
   } else if (statusOf(cause) === 404) {
     writeError.value = '找不到这条记录，可能已在其他窗口删除。'
@@ -73,7 +74,7 @@ async function saveDraft() {
   writing.value = true
   const notes = { thesis: form.thesis.trim(), risk: form.risk.trim(), followUpDate: form.followUpDate || null }
   const submission = { ...form, title: form.title.trim(), code: form.code.trim() || null, eventType: form.eventType.trim(),
-    source: form.source.trim(), url: form.url.trim(), ...notes }
+    source: form.source.trim(), url: form.url.trim(), publishedAt: form.publishedAt || null, ...notes }
   try {
     const saved = updating
       ? await $fetch<ResearchLogEntry>(logUrl(form.id), { method: 'PATCH', body: notes, retry: 0 })
@@ -167,6 +168,13 @@ onMounted(refresh)
               <label>证券代码（选填） <input v-model="draft.code" maxlength="32"></label>
               <label>事件类型 <input v-model="draft.eventType" required maxlength="100"></label>
               <label>来源 <input v-model="draft.source" required maxlength="100"></label>
+              <label>证据来源
+                <select v-model="draft.evidenceKind">
+                  <option value="manual">手工录入（未核验）</option>
+                  <option value="demo">演示样例（不计入研究证据）</option>
+                </select>
+              </label>
+              <label>披露日期（选填） <input v-model="draft.publishedAt" type="date"></label>
               <label>原文链接 <input v-model="draft.url" type="url" required maxlength="2048" placeholder="https://"></label>
             </template>
             <p v-else>{{ draft.title }}</p>
@@ -184,6 +192,8 @@ onMounted(refresh)
         <article v-for="entry in entries" :key="entry.id">
           <p class="label">{{ [entry.code, entry.eventType, entry.source].filter(Boolean).join(' · ') }}</p>
           <h3>{{ entry.title }}</h3>
+          <p class="label">{{ entry.evidenceKind === 'demo' ? '演示样例 · 不计入研究证据' : entry.evidenceKind === 'manual' ? '手工录入 · 未核验' : '证据来源未标注 · 未核验' }}</p>
+          <p v-if="entry.publishedAt"><strong>披露日期：</strong>{{ entry.publishedAt }}</p>
           <a v-if="safeSource(entry.url)" :href="safeSource(entry.url)!" target="_blank" rel="noopener noreferrer">查看原文</a>
           <p v-if="entry.thesis"><strong>研究假设：</strong>{{ entry.thesis }}</p>
           <p v-if="entry.risk"><strong>反证条件：</strong>{{ entry.risk }}</p>
@@ -217,6 +227,6 @@ a { color: #174652; }
 .editor { border: 1px solid #d4e0e2; border-radius: .4rem; padding: 1rem; margin: 1rem 0; }
 fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 label { display: grid; gap: .25rem; margin: .65rem 0; }
-input, textarea { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; padding: .35rem .5rem; }
+input, textarea, select { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; padding: .35rem .5rem; }
 button:disabled { opacity: .55; }
 </style>

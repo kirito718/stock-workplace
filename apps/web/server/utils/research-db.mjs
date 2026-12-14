@@ -1,5 +1,10 @@
 import { createDbPool, requireVerifiedUserId, withUserTransaction } from '../db/runtime.mjs';
 
+// Shared projection keeps all create/read/update paths aligned, including duplicate creates.
+export const researchColumns = `id, code, title, event_type, source, url, thesis, risk,
+  to_char(follow_up_date, 'YYYY-MM-DD') AS follow_up_date, evidence_kind,
+  to_char(published_at, 'YYYY-MM-DD') AS published_at, created_at, updated_at`;
+
 let pool;
 export function getResearchPool() {
   pool ||= createDbPool();
@@ -21,6 +26,8 @@ export function mapResearchRow(row) {
     thesis: row.thesis,
     risk: row.risk,
     followUpDate: row.follow_up_date ?? null,
+    evidenceKind: row.evidence_kind ?? 'unknown',
+    publishedAt: row.published_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

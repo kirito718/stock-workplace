@@ -1,6 +1,6 @@
 import { createError } from 'h3';
 
-const createKeys = ['id', 'code', 'title', 'eventType', 'source', 'url', 'thesis', 'risk', 'followUpDate'];
+const createKeys = ['id', 'code', 'title', 'eventType', 'source', 'url', 'thesis', 'risk', 'followUpDate', 'publishedAt', 'evidenceKind'];
 const patchKeys = ['thesis', 'risk', 'followUpDate'];
 
 function invalid(field) {
@@ -21,11 +21,11 @@ function text(value, field, max, required = false) {
   return result;
 }
 
-function date(value) {
+function date(value, field = 'followUpDate') {
   if (value == null) return null;
-  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) throw invalid('followUpDate');
+  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) throw invalid(field);
   const instant = new Date(value + 'T00:00:00Z');
-  if (!Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== value) throw invalid('followUpDate');
+  if (!Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== value) throw invalid(field);
   return value;
 }
 
@@ -43,7 +43,10 @@ export function normalizeNewResearch(body) {
   checkObject(body, createKeys);
   const id = text(body.id, 'id', 300, true);
   if (id !== body.id || id === '.' || id === '..' || /[\/\\\x00-\x1f\x7f]/.test(id)) throw invalid('id');
+  const evidenceKind = body.evidenceKind ?? 'unknown';
+  if (!['manual', 'demo', 'unknown'].includes(evidenceKind)) throw invalid('evidenceKind');
   return {
+    evidenceKind, publishedAt: date(body.publishedAt, 'publishedAt'),
     id, code: text(body.code, 'code', 32) || null,
     title: text(body.title, 'title', 500, true),
     eventType: text(body.eventType, 'eventType', 100, true),

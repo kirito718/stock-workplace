@@ -4,11 +4,13 @@ import pg from 'pg';
 const { Client } = pg;
 const client = new Client({ connectionString: process.env.DATABASE_URL });
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
-const sql = await readFile(new URL('./migrations/001_research_log.sql', import.meta.url), 'utf8');
+const migrations = ['001_research_log.sql', '002_research_provenance.sql'];
 await client.connect();
 try {
   await client.query('BEGIN');
-  await client.query(sql);
+  for (const migration of migrations) {
+    await client.query(await readFile(new URL('./migrations/' + migration, import.meta.url), 'utf8'));
+  }
   await client.query('COMMIT');
   console.log('research-log migration: PASS');
 } catch (error) {

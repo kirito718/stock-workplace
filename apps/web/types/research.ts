@@ -24,6 +24,8 @@ export interface ResearchLogEntry {
   thesis: string
   risk: string
   followUpDate: string | null
+  publishedAt: string | null
+  evidenceKind: 'unknown' | 'manual' | 'demo'
   createdAt: string
 }
 

@@ -17,6 +17,8 @@
 - `url`：原文 URL
 - `thesis`：用户观点
 - `risk`：用户风险记录
+- `evidence_kind`：`manual`（手工未核验）、`demo`（演示）、`unknown`（未知，旧记录默认）
+- `published_at`：披露日（可空，日历日期，不包含时刻）
 - `follow_up_date`：复核日期，可为空
 - `created_at`、`updated_at`：服务端时间戳
 
@@ -39,7 +41,7 @@
 - `GET /api/research/actions`：返回当前用户未完成行动
 - `POST /api/research/actions/:id/complete`：写入完成时间
 
-所有响应保留 `source`、`publishedAt`、`url` 等来源字段；服务端错误使用稳定的 `code`，不把数据库错误原文返回给客户端。
+日志响应保留 `source`、`publishedAt`、`evidenceKind`、`url`；服务端错误使用稳定的 `code`，不把数据库错误原文返回给客户端。
 
 ## localStorage 一次性迁移
 
@@ -105,3 +107,11 @@ S256 PKCE 和 RS256 签名 ID Token。发行方管理员应限制哪些用户能
 登录后的页面支持新建、编辑复核内容和确认删除。新建失败保留当前表单和请求 ID，
 重试不会因一次不确定的响应重复创建；重复 ID 仍以服务端已保存的版本为准。
 草稿不写入浏览器持久存储。已有记录仅修改研究假设、反证条件和复核日期，不能改写来源。
+
+### 证据来源与升级
+
+部署前运行 `npm run db:migrate`（依次应用 001、002）。旧记录得到 `unknown` 和空披露日期，
+不会根据来源名或域名被自动提升为官方证据。新建请求可提交 `publishedAt`（本地披露日，`YYYY-MM-DD`）和
+`evidenceKind`。手工填写日期是用户陈述，而不是已核验的披露时间。演示样例不能作为正式研究证据。
+常规编辑不能改写披露日或证据类别；没有服务端核验功能时，API 不接受 `official`。
+002 的回滚会丢失这两列的内容；降级应用时可以保留新列。

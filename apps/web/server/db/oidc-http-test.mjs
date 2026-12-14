@@ -125,7 +125,10 @@ try {
   let res = await request(logs, { token: tokenA, method: 'POST', body: payload });
   assert.ok(res.ok, `valid signed request should create a row; got HTTP ${res.status}`);
   assert.equal(res.headers.get('cache-control'), 'private, no-store');
-  assert.equal((await res.json()).title, 'Fixture A');
+  const original = await res.json();
+  assert.equal(original.title, 'Fixture A');
+  assert.equal(original.evidenceKind, 'unknown');
+  assert.equal(original.publishedAt, null);
   assert.deepEqual(await (await request(logs, { token: tokenB })).json(), []);
   assert.equal((await request(logs + '/' + id, { token: tokenB, method: 'PATCH', body: { thesis: 'Not permitted' } })).status, 404);
   res = await request(logs, { token: tokenB, method: 'POST', body: { ...payload, title: 'Fixture B' } });
@@ -179,15 +182,28 @@ try {
   assert.equal((await request(logs, { method: 'POST', headers: { ...cookieOnly, Origin: publicOrigin }, body: payload })).status, 200);
   const createdId = randomUUID();
   const sameOrigin = { ...cookieOnly, Origin: publicOrigin };
-  const newEntry = { ...payload, id: createdId, title: 'Created from browser', followUpDate: '2028-03-01' };
+  const newEntry = { ...payload, id: createdId, title: 'Created from browser', followUpDate: '2028-03-01',
+    source: '交易所公告', evidenceKind: 'manual', publishedAt: '2028-02-29' };
+  const demoId = randomUUID();
+  assert.equal((await request(logs, { method: 'POST', headers: sameOrigin,
+    body: { ...newEntry, id: demoId, evidenceKind: 'official' } })).status, 400);
+  assert.equal((await request(logs, { method: 'POST', headers: sameOrigin,
+    body: { ...newEntry, id: demoId, evidenceKind: 'demo', publishedAt: null } })).status, 200);
   assert.equal((await request(logs, { method: 'POST', headers: sameOrigin, body: newEntry })).status, 200);
   assert.equal((await request(logs, { method: 'POST', headers: sameOrigin, body: newEntry })).status, 200);
   const journal = await (await request(logs, { headers: cookieOnly })).json();
   assert.equal(journal.filter(row => row.id === createdId).length, 1);
+  assert.deepEqual(journal.filter(row => [createdId, demoId].includes(row.id)).map(row => [row.evidenceKind, row.publishedAt]).sort(),
+    [['demo', null], ['manual', '2028-02-29']]);
   const browserEntry = logs + '/' + createdId;
   const edited = await request(browserEntry, { method: 'PATCH', headers: sameOrigin, body: { risk: 'Updated in browser' } });
   assert.equal(edited.status, 200);
-  assert.equal((await edited.json()).risk, 'Updated in browser');
+  const editedEntry = await edited.json();
+  assert.equal(editedEntry.risk, 'Updated in browser');
+  assert.equal(editedEntry.evidenceKind, 'manual');
+  assert.equal(editedEntry.publishedAt, '2028-02-29');
+  assert.equal((await request(browserEntry, { method: 'PATCH', headers: sameOrigin, body: { evidenceKind: 'demo' } })).status, 400);
+  assert.equal((await request(logs + '/' + demoId, { method: 'DELETE', headers: sameOrigin })).status, 200);
   assert.equal((await request(browserEntry, { method: 'DELETE', headers: cookieOnly })).status, 403);
   assert.equal((await request(browserEntry, { method: 'DELETE', headers: sameOrigin })).status, 200);
   assert.ok(!(await (await request(logs, { headers: cookieOnly })).json()).some(row => row.id === createdId));
