@@ -12,6 +12,28 @@ const confirmDelete = ref<string | null>(null)
 const writing = ref(false)
 const notice = ref('')
 const writeError = ref('')
+const recovery = ref('')
+const recoveryField = ref<HTMLTextAreaElement | null>(null)
+function clearRecovery() {
+  recovery.value = ''
+  // Also clear the DOM synchronously before page navigation or back-forward caching.
+  if (recoveryField.value) recoveryField.value.value = ''
+}
+function selectRecovery() {
+  recoveryField.value?.focus()
+  recoveryField.value?.select()
+}
+function recoverText(form: Draft) {
+  const original = editId.value
+    ? []
+    : [
+        ['标题', form.title], ['证券代码', form.code], ['事件类型', form.eventType],
+        ['来源', form.source], ['原文链接', form.url], ['披露日期', form.publishedAt],
+        ['证据来源', form.evidenceKind === 'demo' ? '演示样例' : '手工录入（未核验）'],
+      ]
+  return [...original, ['研究假设', form.thesis], ['反证条件', form.risk], ['复核日期', form.followUpDate]]
+    .filter(([, value]) => value !== '').map(([label, value]) => label + '：' + value).join('\n')
+}
 const busy = ref(true)
 const error = ref('')
 const loginFailed = computed(() => route.query.login === 'failed')
@@ -46,11 +68,12 @@ function statusOf(cause: unknown) {
 }
 function writeFailure(cause: unknown, fallback: string) {
   if (statusOf(cause) === 401) {
+    recovery.value = draft.value ? recoverText(draft.value) : ''
     entries.value = []
     closeDraft()
     confirmDelete.value = null
     if (auth.value) auth.value = { ...auth.value, signedIn: false }
-    error.value = '登录已过期，请重新登录。未确认保存的内容不会自动上传。'
+    error.value = '登录已过期，本次操作没有确认保存。'
     return
   }
   if (statusOf(cause) === 400) {
@@ -107,6 +130,7 @@ async function remove(id: string) {
   } finally { writing.value = false }
 }
 async function refresh() {
+  clearRecovery()
   busy.value = true
   error.value = ''
   try {
@@ -133,7 +157,13 @@ async function signOut() {
   } catch { error.value = '退出未完成，请重试。' }
   finally { busy.value = false }
 }
-onMounted(refresh)
+onMounted(() => {
+  window.addEventListener('pagehide', clearRecovery)
+  void refresh()
+})
+onBeforeUnmount(() => {
+  if (import.meta.client) window.removeEventListener('pagehide', clearRecovery)
+})
 </script>
 
 <template>
@@ -146,11 +176,20 @@ onMounted(refresh)
     <p v-if="loginFailed && !auth?.signedIn" role="alert">登录没有完成，请重新发起登录。</p>
     <p v-if="busy" role="status">正在读取…</p>
     <div v-if="error" role="alert">
-      {{ error }} <button type="button" :disabled="busy" @click="refresh">重试</button>
+      {{ error }} <button v-if="!recovery && (!auth?.configured || auth.signedIn)" type="button" :disabled="busy" @click="refresh">重试</button>
     </div>
+    <section v-if="recovery" class="editor" aria-labelledby="recovery-title">
+      <h2 id="recovery-title">找回未确认保存的草稿</h2>
+      <p>请先复制需要的内容。离开或刷新本页会清除草稿；重新登录不会自动恢复或提交。</p>
+      <label>草稿内容 <textarea ref="recoveryField" :value="recovery" rows="7" readonly /></label>
+      <div class="controls">
+        <button type="button" @click="selectRecovery">选中草稿</button>
+        <button type="button" @click="clearRecovery">清除草稿</button>
+      </div>
+    </section>
     <template v-if="auth">
       <p v-if="!auth.configured">当前部署还未配置登录。研究日志不会向未登录访客开放。</p>
-      <a v-else-if="!auth.signedIn" class="button" href="/api/auth/login">登录研究日志</a>
+      <a v-else-if="!auth.signedIn" class="button" href="/api/auth/login" @click="clearRecovery">登录研究日志</a>
       <section v-else aria-labelledby="records">
         <div class="toolbar">
           <h2 id="records">我的记录</h2>
