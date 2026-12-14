@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createDbPool, withUserTransaction } from './runtime.mjs';
+import { studyDisclosures } from '../../../../research/event-study.mjs';
 
 if (!process.env.DB_APP_ROLE) throw new Error('Set DB_APP_ROLE to the non-superuser research runtime role');
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -110,6 +111,10 @@ try {
     await delay(100);
   }
   assert.ok(started, 'Nuxt server did not become healthy');
+  const fixture = JSON.parse(readFileSync(new URL('../../../../research/fixtures/disclosure-timing.json', import.meta.url), 'utf8'));
+  const sample = await request('/api/research-demo/disclosures');
+  assert.equal(sample.status, 200);
+  assert.deepEqual(await sample.json(), studyDisclosures(fixture));
   assert.equal((await request(logs, { headers: { 'x-user-id': a } })).status, 401);
   assert.equal((await request(logs, { token: makeToken(a) })).status, 503);
   jwksAvailable = true;

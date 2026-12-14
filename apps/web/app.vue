@@ -250,6 +250,7 @@ onBeforeUnmount(() => {
         </article>
       </section>
     </template>
+    <DisclosureStudyDemo />
   </main>
 </template>
 
