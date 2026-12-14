@@ -58,7 +58,7 @@ jobs:
       - name: Syntax checks
         run: |
           node --check app.js
-          node --test research-review.test.mjs
+          node --test research-review.test.mjs research/event-study.test.mjs
           node --check server.mjs
           node --check healthcheck.mjs
           bash -n start-workbench.sh

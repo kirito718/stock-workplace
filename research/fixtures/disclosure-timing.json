@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "datasetId": "synthetic-disclosure-timing-v1",
+  "mode": "synthetic",
+  "timeZone": "Asia/Shanghai",
+  "benchmark": "SYNTH-INDEX",
+  "sessions": ["2026-12-11", "2026-12-14", "2026-12-15"],
+  "events": [
+    {"id": "after-close", "symbol": "SYNTH-A", "availability": "timestamp", "publishedAt": "2026-12-11T15:05:00+08:00"},
+    {"id": "date-only", "symbol": "SYNTH-A", "availability": "date", "publishedAt": "2026-12-11"},
+    {"id": "missing-open", "symbol": "SYNTH-B", "availability": "timestamp", "publishedAt": "2026-12-11T07:05:00Z"},
+    {"id": "unknown-time", "symbol": "SYNTH-A", "availability": "unknown", "publishedAt": null}
+  ],
+  "bars": {
+    "SYNTH-INDEX": {"2026-12-11": {"open": 200, "close": 200}, "2026-12-14": {"open": 204, "close": 204}, "2026-12-15": {"open": 204, "close": 206}},
+    "SYNTH-A": {"2026-12-11": {"open": 100, "close": 100}, "2026-12-14": {"open": 110, "close": 110}, "2026-12-15": {"open": 110, "close": 115}},
+    "SYNTH-B": {"2026-12-11": {"open": 40, "close": 40}, "2026-12-14": {"open": null, "close": 42}, "2026-12-15": {"open": 42, "close": 43}}
+  }
+}

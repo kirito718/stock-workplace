@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { studyDisclosures } from './event-study.mjs';
+
+const fixtureUrl = new URL('./fixtures/disclosure-timing.json', import.meta.url);
+const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8'));
+const report = studyDisclosures(fixture);
+assert.equal(report.mode, 'synthetic');
+assert.equal(report.sampleCount, 4);
+const one = report.windows[0];
+const get = (id) => one.events.find(event => event.id === id);
+assert.equal(get('after-close').firstSession, '2026-12-14');
+assert.equal(get('after-close').reaction.baselineSession, '2026-12-11');
+assert.equal(get('after-close').reaction.changePp, 8);
+assert.equal(get('after-close').postOpen.changePp, 0);
+assert.equal(get('date-only').postOpen.reason, 'TIMESTAMP_REQUIRED');
+assert.equal(get('unknown-time').postOpen.reason, 'TIMESTAMP_REQUIRED');
+assert.equal(get('missing-open').postOpen.reason, 'MISSING_EVENT_OPEN');
+assert.equal(get('missing-open').reaction.changePp, 3);
+assert.equal(one.postOpen.included, 1);
+assert.deepEqual(one.postOpen.excludedByReason, { TIMESTAMP_REQUIRED: 2, MISSING_EVENT_OPEN: 1 });
+assert.equal(report.windows[1].postOpen.excludedByReason.WINDOW_OUT_OF_RANGE, 2);
+const two = studyDisclosures(fixture, [2]).windows[0].events[0];
+assert.equal(two.endSession, '2026-12-15');
+assert.ok(Math.abs(two.postOpen.changePp - 3.56506239) < 1e-8);
+const sameClose = structuredClone(fixture);
+sameClose.events[0].publishedAt = '2026-12-11T15:00:00+08:00';
+assert.equal(studyDisclosures(sameClose).windows[0].events[0].reaction.reason, 'NO_PRE_DISCLOSURE_CLOSE');
+assert.equal(studyDisclosures(sameClose).windows[0].events[0].postOpen.changePp, 0);
+
+const sameInstant = structuredClone(fixture);
+sameInstant.events[0].publishedAt = '2026-12-11T07:05:00Z';
+assert.deepEqual(studyDisclosures(sameInstant), report);
+const noFirstBar = structuredClone(fixture);
+delete noFirstBar.bars['SYNTH-A']['2026-12-14'];
+assert.equal(studyDisclosures(noFirstBar).windows[0].events[0].postOpen.reason, 'MISSING_EVENT_ENTRY_BAR');
+
+const malformed = structuredClone(fixture);
+malformed.events[0].publishedAt = '2026-02-30T15:05:00+08:00';
+assert.throws(() => studyDisclosures(malformed), /publishedAt/);
+const invalidData = structuredClone(fixture);
+invalidData.bars['SYNTH-A']['2026-12-14'].open = 0;
+assert.throws(() => studyDisclosures(invalidData), /open/);
+assert.throws(() => studyDisclosures({ ...fixture, mode: 'live' }), /synthetic/);
+
+const cli = fileURLToPath(new URL('./run-event-study.mjs', import.meta.url));
+const path = fileURLToPath(fixtureUrl);
+const run = (TZ) => execFileSync(process.execPath, [cli, path], { env: { ...process.env, TZ }, encoding: 'utf8' });
+const utc = run('UTC');
+assert.equal(run('Asia/Shanghai'), utc);
+assert.match(JSON.parse(utc).inputSha256, /^[a-f0-9]{64}$/);
+assert.notEqual(spawnSync(process.execPath, [cli]).status, 0);
+console.log('Synthetic event study: timing, benchmark reaction vs post-open, missing data, input hash and timezone repeatability passed');
