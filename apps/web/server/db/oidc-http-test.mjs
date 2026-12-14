@@ -152,6 +152,11 @@ try {
   res = await request(logs, { token: tokenA, method: 'POST', body: { ...payload, id: randomUUID(), url: 'javascript:alert(1)' } });
   assert.equal(res.status, 400);
   assert.equal((await res.json()).data.field, 'url');
+  const exportUrl = '/api/research/export';
+  const exportedA = await request(exportUrl, { token: tokenA });
+  assert.equal(exportedA.status, 200);
+  assert.match(exportedA.headers.get("content-disposition") ?? "", /^attachment;/);
+  assert.deepEqual((await exportedA.json()).entries.map(row => row.title), ['Fixture A']);
   res = await request(logs + '/' + id, { token: tokenA, method: 'DELETE' });
   assert.ok(res.ok);
   assert.deepEqual((await (await request(logs, { token: tokenB })).json()).map(row => row.title), ['Fixture B']);
@@ -200,6 +205,13 @@ try {
   assert.equal(journal.filter(row => row.id === createdId).length, 1);
   assert.deepEqual(journal.filter(row => [createdId, demoId].includes(row.id)).map(row => [row.evidenceKind, row.publishedAt]).sort(),
     [['demo', null], ['manual', '2028-02-29']]);
+  assert.equal((await request(exportUrl)).status, 401);
+  const exported = await request(exportUrl + '?userId=' + encodeURIComponent(a), { headers: cookieOnly });
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('cache-control'), /private.*no-store/);
+  assert.match(exported.headers.get('content-disposition'), /^attachment; filename="stock-workplace-journal[.]json"$/);
+  assert.match(exported.headers.get('content-type'), /^application[/]json/);
+  assert.deepEqual(await exported.json(), { schemaVersion: 1, entries: journal });
   const browserEntry = logs + '/' + createdId;
   const edited = await request(browserEntry, { method: 'PATCH', headers: sameOrigin, body: { risk: 'Updated in browser' } });
   assert.equal(edited.status, 200);

@@ -17,6 +17,7 @@ assert.equal(
 
 const routes = [
   '../api/research/logs.get.mjs',
+  '../api/research/export.get.mjs',
   '../api/research/logs.post.mjs',
   '../api/research/logs/[id].patch.mjs',
   '../api/research/logs/[id].delete.mjs',

@@ -37,3 +37,10 @@ export async function withResearchUser(event, work) {
   const userId = requireResearchUser(event);
   return withUserTransaction(getResearchPool(), userId, (client) => work(client, userId));
 }
+
+export async function readResearchEntries(client) {
+  const result = await client.query(
+    `SELECT ${researchColumns} FROM research_entries ORDER BY created_at DESC, id ASC`,
+  );
+  return result.rows.map(mapResearchRow);
+}

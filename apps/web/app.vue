@@ -10,6 +10,8 @@ const draft = ref<Draft | null>(null)
 const editId = ref<string | null>(null)
 const confirmDelete = ref<string | null>(null)
 const writing = ref(false)
+const exporting = ref(false)
+let pendingExport: AbortController | null = null
 const notice = ref('')
 const writeError = ref('')
 const recovery = ref('')
@@ -144,6 +146,48 @@ async function refresh() {
     } else error.value = '暂时无法读取研究日志，请重试。'
   } finally { busy.value = false }
 }
+async function exportJournal() {
+  if (!auth.value?.signedIn || busy.value || writing.value || exporting.value || draft.value || confirmDelete.value) return
+  const controller = new AbortController()
+  pendingExport = controller
+  exporting.value = true
+  notice.value = ''
+  error.value = ''
+  try {
+    const file = await $fetch<Blob>('/api/research/export', {
+      responseType: 'blob', retry: 0, cache: 'no-store', signal: controller.signal,
+    })
+    if (controller.signal.aborted || !file.type.startsWith('application/json')) {
+      if (!controller.signal.aborted) error.value = '无法读取导出文件，请重试。'
+      return
+    }
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'stock-workplace-journal.json'
+    document.body.append(link)
+    try { link.click() }
+    finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+    notice.value = '已交给浏览器下载。文件含私人研究记录，请妥善保存。'
+  } catch (cause) {
+    if (controller.signal.aborted) return
+    if (statusOf(cause) === 401) {
+      entries.value = []
+      if (auth.value) auth.value = { ...auth.value, signedIn: false }
+      error.value = '登录已过期，未下载文件。请重新登录。'
+    } else error.value = '暂时无法导出研究日志，请重试。'
+  } finally {
+    if (pendingExport === controller) pendingExport = null
+    exporting.value = false
+  }
+}
+function onPageHide() {
+  clearRecovery()
+  pendingExport?.abort()
+}
 async function signOut() {
   busy.value = true
   try {
@@ -158,11 +202,14 @@ async function signOut() {
   finally { busy.value = false }
 }
 onMounted(() => {
-  window.addEventListener('pagehide', clearRecovery)
+  window.addEventListener('pagehide', onPageHide)
   void refresh()
 })
 onBeforeUnmount(() => {
-  if (import.meta.client) window.removeEventListener('pagehide', clearRecovery)
+  if (import.meta.client) {
+    window.removeEventListener('pagehide', onPageHide)
+    pendingExport?.abort()
+  }
 })
 </script>
 
@@ -194,8 +241,9 @@ onBeforeUnmount(() => {
         <div class="toolbar">
           <h2 id="records">我的记录</h2>
           <div class="controls">
-            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="begin()">新建记录</button>
-            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="signOut">退出</button>
+            <button type="button" :disabled="busy || writing || exporting || !!draft || !!confirmDelete" @click="begin()">新建记录</button>
+            <button type="button" :disabled="busy || writing || exporting || !!draft || !!confirmDelete" @click="exportJournal">{{ exporting ? '正在导出…' : '导出 JSON' }}</button>
+            <button type="button" :disabled="busy || writing || exporting || !!draft || !!confirmDelete" @click="signOut">退出</button>
           </div>
         </div>
         <p v-if="notice" role="status">{{ notice }}</p>
@@ -244,8 +292,8 @@ onBeforeUnmount(() => {
             <p v-if="writeError" role="alert">{{ writeError }}</p>
           </div>
           <div v-else class="controls">
-            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="begin(entry)">编辑</button>
-            <button type="button" :disabled="busy || writing || !!draft || !!confirmDelete" @click="confirmDelete = entry.id; notice = ''">删除</button>
+            <button type="button" :disabled="busy || writing || exporting || !!draft || !!confirmDelete" @click="begin(entry)">编辑</button>
+            <button type="button" :disabled="busy || writing || exporting || !!draft || !!confirmDelete" @click="confirmDelete = entry.id; notice = ''">删除</button>
           </div>
         </article>
       </section>
