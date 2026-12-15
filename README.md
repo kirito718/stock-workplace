@@ -11,7 +11,7 @@ cd <repo-directory>
 python3 -m http.server 4173 --bind 0.0.0.0
 ```
 
-然后打开 <http://localhost:4173>。
+然后打开 <http://127.0.0.1:4173>。
 
 推荐使用项目里的启动脚本（检测到 Node 时会同时启动公开来源代理）：
 
@@ -26,7 +26,9 @@ bash start-workbench.sh
 PORT=4174 bash start-workbench.sh
 ```
 
-然后打开 <http://localhost:4174>。也可以直接双击 `index.html` 预览（静态交互在现代浏览器中可用）。
+然后打开 <http://127.0.0.1:4174>。也可以直接双击 `index.html` 预览演示界面。
+
+**已有本机笔记时，请继续使用保存笔记的浏览器配置文件和完整网址。** `localhost`、`127.0.0.1`、不同端口和直接打开文件不是同一个存储位置。如果看不到旧笔记，先回原来的地址，不要清除浏览器数据。
 
 启动代理后可运行健康检查：
 
@@ -40,13 +42,13 @@ PORT=4173 node healthcheck.mjs
 
 ## 公开来源代理
 
-`server.mjs` 提供同源代理：`/api/cninfo/stocks` 和 `/api/cninfo/announcements`，只转发巨潮资讯公开接口并添加 CORS；不保存账号、密钥或用户数据。代理需要 **Node.js 22.22+**（使用内置 `fetch` 和 ES modules）。使用 `bash start-workbench.sh` 时会检查 Node 主版本：满足 22+ 自动启用代理，未安装或版本过低则回退到静态服务器并明确提示公开来源代理不可用。
+`server.mjs` 提供同源代理：`/api/cninfo/stocks` 和 `/api/cninfo/announcements`，只转发巨潮资讯公开接口并添加 CORS；不保存账号、密钥或用户数据。公告窗口按北京时间计算，展示首批最多 30 条，不是全量公告。源不可用时不以演示公告替代；仅同一来源已成功读取的结果可以保留，并标明上次成功时间。走势和研判样例只在演示模式显示。代理需要 **Node.js 22.22+**（使用内置 `fetch` 和 ES modules）。使用 `bash start-workbench.sh` 时会检查 Node 主版本：满足 22+ 自动启用代理，未安装或版本过低则回退到静态服务器并明确提示公开来源代理不可用。
 
 代理默认采用同源 CORS；如确需跨域访问，显式设置 `CORS_ORIGIN`。API 具备 10 秒上游超时、单 IP 每分钟 60 次请求限制和 256 KB POST 体积上限，股票目录缓存 5 分钟。
 
 ## Nuxt 渐进迁移
 
-`apps/web/` 是新的 Nuxt vertical slice，当前只承载健康检查和巨潮公开接口代理，不影响根目录 MVP。架构决策和迁移边界见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。后续按“公告 → 研究日志 → 今日行动 → 行情”逐个流程迁移。
+`apps/web/` 是新的 Nuxt vertical slice，已提供巨潮公开接口代理、登录后的 PostgreSQL 研究日志，以及不依赖行情源的合成公告事件研究演示。根目录仍是独立的静态 MVP，不会自动上传本机日志。见[架构与迁移边界](docs/ARCHITECTURE.md)和[预发布验收手册](docs/STAGING_CHECKLIST.md)。
 
 Nuxt slice 的本地构建：
 
@@ -75,6 +77,11 @@ npm run build
 - 每日复盘摘要：自动统计重点事件、待跟进公告和到期复核任务
 - 今日行动清单：按高影响公告和到期复核自动生成“先核验 / 待复核”行动，不直接给买卖指令
 - 内置四个官方披露样例，覆盖财报、员工激励、股权变动和治理事件
+
+## 研究复核
+
+从公告详情加入研究日志，填写研究假设、反证条件与复核日期。日志显示披露日期、来源类型和证据缺项；「材料齐全」仍需人工复核，演示记录不计入证据。参见 [投研方法与采用路线](docs/RESEARCH_METHOD.md)。
+Nuxt 研究日志 API 的令牌要求和运行配置见 [API 说明](docs/RESEARCH_LOG_API.md)。
 
 ## 数据说明
 

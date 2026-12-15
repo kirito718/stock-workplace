@@ -16,14 +16,16 @@ export interface Announcement {
 
 export interface ResearchLogEntry {
   id: string
-  code: string
+  code: string | null
   title: string
   eventType: string
   source: string
   url: string
   thesis: string
   risk: string
-  followUpDate: string
+  followUpDate: string | null
+  publishedAt: string | null
+  evidenceKind: 'unknown' | 'manual' | 'demo'
   createdAt: string
 }
 
