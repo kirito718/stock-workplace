@@ -63,3 +63,14 @@ button { cursor:pointer; }
 .research-evidence { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
 .research-evidence[data-evidence-state="ready"] { color:var(--green); }
 .research-fields input[type="date"] { display:block; max-width:100%; margin-top:5px; padding:7px; border:1px solid var(--line); border-radius:7px; color:var(--ink); background:var(--surface); }
+
+/* Stock quotes do not power the built-in charts and scores. */
+:root:is([data-provider="cninfo"], [data-provider="http"]) [data-demo-only] { display: none !important; }
+:root:is([data-provider="cninfo"], [data-provider="http"]) :is(.dashboard-grid, .workspace-grid, .lower-grid) { grid-template-columns: minmax(0, 1fr); }
+@media (max-width:720px) {
+  .topbar { height: auto; min-height: 60px; padding-block: 8px; }
+  .topbar .breadcrumb { display: none; }
+  .topbar-actions { flex-wrap: wrap; }
+  .topbar .provider-select { display: block; max-width: 132px; min-height: 36px; }
+  .topbar .data-badge { display: flex; }
+}

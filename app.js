@@ -17,6 +17,7 @@ const storage = {
   get(key, fallback) { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (error) { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* private browsing or disabled storage: keep session state */ } }
 };
+const demoStockFixtures = stocks.map((stock) => ({ ...stock, reasons: [...stock.reasons], filter: [...stock.filter] }));
 const savedStocks = storage.get(STORAGE_KEYS.stocks, null);
 if (Array.isArray(savedStocks) && savedStocks.length) stocks.splice(0, stocks.length, ...savedStocks);
 let portfolioHoldings = storage.get(STORAGE_KEYS.portfolio, [
@@ -31,9 +32,10 @@ const httpConfig = window.TOUYANTAI_CONFIG || { quoteEndpoint: '', newsEndpoint:
 let demoNews = null;
 let activeNews = [];
 let refreshVersion = 0;
+let newsSnapshot = null;
+let quoteProvider = null;
 const { asEvidenceUrl, asEvidenceDate, reviewEvidence } = window.TouyantaiResearchReview;
 const marketDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
-const demoStockFixtures = stocks.map((stock) => ({ ...stock, reasons: [...stock.reasons], filter: [...stock.filter] }));
 const announcementFixtures = [
   { code: '600519', issuer: '贵州茅台', eventType: '业绩披露', severity: 'high', source: '上交所', publishedAt: '2026-10-31', url: 'https://www.sse.com.cn/assortment/stock/list/info/announcement/index.shtml?productId=600519', title: '贵州茅台：前三季度经营数据与业绩说明会安排', body: '公司披露前三季度经营数据，并公告业绩说明会安排。建议跟踪收入、利润增速与渠道库存变化。' },
   { code: '300750', issuer: '宁德时代', eventType: '员工激励', severity: 'medium', source: '巨潮资讯', publishedAt: '2026-11-03', url: 'https://www.cninfo.com.cn/new/commonUrl?pageOfSearch', title: '宁德时代：员工持股计划预留份额授予完成', body: '公司完成员工持股计划预留份额授予，关注激励约束、费用摊销与后续兑现条件。' },
@@ -47,7 +49,15 @@ function normalizeAnnouncement(item, index = 0, useFixture = false) {
 const providers = {
   demo: {
     label: '演示数据',
-    async load() { await new Promise((resolve) => setTimeout(resolve, 260)); return { stocks: demoStockFixtures.map((stock) => ({ ...stock, reasons: [...stock.reasons], filter: [...stock.filter] })), news: demoNews, source: '演示因子库' }; }
+    async load() {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      const examples = stocks.map((stock) => {
+        const fixture = demoStockFixtures.find((row) => row.code === stock.code);
+        return fixture ? { ...fixture, reasons: [...fixture.reasons], filter: [...fixture.filter] }
+          : { ...stock, price: '—', change: '—', score: 0, signal: '待研判', signalType: 'hold', copy: '该标的没有演示行情', amount: 0, turnover: 0, filter: [], reasons: ['未接入该标的行情和因子'] };
+      });
+      return { stocks: examples, news: demoNews, source: '演示因子库' };
+    }
   },
   http: {
     label: 'HTTP API',
@@ -81,19 +91,20 @@ const providers = {
       if (!tracked.length) throw new Error('巨潮资讯未找到当前自选股代码。');
       const end = new Date();
       const start = new Date(end.getTime() - 30 * 86400000);
-      const formatDate = (date) => date.toISOString().slice(0, 10);
+      const formatDate = (date) => marketDate.format(date);
       const form = new URLSearchParams({ pageNum: '1', pageSize: '30', column: 'szse', tabName: 'fulltext', plate: '', stock: tracked.map((row) => `${row.code},${row.orgId}`).join(';'), searchkey: '', secid: '', category: '', trade: '', seDate: `${formatDate(start)}~${formatDate(end)}`, sortName: '', sortType: '', isHLtitle: 'true' });
       const newsResponse = await fetch(`${proxyBase}/announcements`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', Accept: 'application/json' }, body: form });
       if (!newsResponse.ok) throw new Error(`巨潮公告接口返回 ${newsResponse.status}`);
       const newsPayload = await newsResponse.json();
-      const rows = Array.isArray(newsPayload.announcements) ? newsPayload.announcements : [];
+      if (!Array.isArray(newsPayload.announcements)) throw new Error('巨潮公告接口未返回有效列表。');
+      const rows = newsPayload.announcements;
       const uniqueRows = rows.filter((row, index, all) => all.findIndex((candidate) => `${candidate.secCode}|${candidate.announcementTitle}|${candidate.announcementTime}` === `${row.secCode}|${row.announcementTitle}|${row.announcementTime}`) === index);
       const news = uniqueRows.map(normalizeCninfoNews);
       const publicStocks = stocks.map((stock) => {
         const record = directory.get(String(stock.code));
         return { ...stock, name: record?.zwjc || stock.name, price: '—', change: '—', trend: 'positive', signal: '待研判', signalType: 'hold', score: 0, copy: '已接入巨潮资讯公告，行情源尚未接入', risk: '行情数据缺失', reasons: ['股票名称来自巨潮公开目录', '公告来自巨潮资讯公开查询接口', '当前未伪造价格或涨跌幅'] };
       });
-      return { stocks: publicStocks, news, source: '巨潮资讯公开接口' };
+      return { stocks: publicStocks, news, source: '巨潮资讯公开接口 · 首批最多 30 条' };
     }
   }
 };
@@ -123,7 +134,7 @@ const els = {
   body: document.getElementById('watchlistBody'), search: document.getElementById('stockSearch'), globalSearch: document.getElementById('globalSearch'), metricFilter: document.getElementById('metricFilter'), providerSelect: document.getElementById('providerSelect'), dataStatus: document.getElementById('dataStatus'), aiName: document.getElementById('aiStockName'), aiScore: document.getElementById('aiScore'), aiSignal: document.getElementById('aiSignal'), aiCopy: document.getElementById('aiSignalCopy'), aiSource: document.getElementById('aiSource'), reasons: document.getElementById('reasonList'), aiTabContent: document.getElementById('aiTabContent'), chartName: document.getElementById('chartStockName'), chartPrice: document.getElementById('chartPrice'), portfolioBody: document.getElementById('portfolioBody'), toast: document.getElementById('toast'), modal: document.getElementById('modalBackdrop'), newsModal: document.getElementById('newsModal'), watchModal: document.getElementById('watchModal'), portfolioModal: document.getElementById('portfolioModal')
 };
 demoNews = Array.from(document.querySelectorAll('.news-item')).map((item, index) => normalizeAnnouncement({ time: item.querySelector('.news-time')?.textContent || '刚刚', category: item.dataset.newsCategory || '资讯', title: item.dataset.newsTitle || item.querySelector('.news-title')?.textContent || '', body: item.dataset.newsBody || '' }, index, true));
-activeNews = demoNews;
+activeNews = currentProvider === 'demo' ? demoNews : [];
 let activeFilter = 'all';
 let activeMetric = 'all';
 let activeAiTab = 'conclusion';
@@ -135,6 +146,8 @@ function sparkline(isNegative = false) {
   return `<span class="sparkline ${isNegative ? 'negative' : ''}"><svg viewBox="0 0 88 25" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>`;
 }
 
+function quotesVisible() { return currentProvider === 'demo' || (currentProvider === 'http' && quoteProvider === 'http'); }
+
 function renderWatchlist() {
   const query = els.search.value.trim().toLowerCase();
   const filtered = stocks.filter((stock) => {
@@ -143,7 +156,7 @@ function renderWatchlist() {
     const queryMatch = !query || `${stock.name}${stock.code}`.toLowerCase().includes(query);
     return filterMatch && metricMatch && queryMatch;
   });
-  els.body.innerHTML = filtered.length ? filtered.map((stock) => `<tr data-code="${stock.code}" tabindex="0"><td><div class="stock-cell"><div class="stock-avatar ${stock.color}">${stock.initial}</div><div><div class="stock-main">${stock.name}</div><div class="stock-code">${stock.code} · ${stock.industry}</div></div></div></td><td class="price-cell">${stock.price}</td><td class="${stock.trend === 'positive' ? 'change-positive' : 'change-negative'}">${stock.change}</td><td>${sparkline(stock.trend === 'negative')}</td><td><span class="ai-mini-badge ${stock.signalType}">✦ ${stock.signal}</span></td><td><button class="row-menu remove-stock" data-remove-code="${stock.code}" aria-label="从自选删除">×</button></td></tr>`).join('') : '<tr><td colspan="6" class="empty-state">没有匹配的股票，换个关键词试试</td></tr>';
+  els.body.innerHTML = filtered.length ? filtered.map((stock) => `<tr data-code="${stock.code}" tabindex="0"><td><div class="stock-cell"><div class="stock-avatar ${stock.color}">${stock.initial}</div><div><div class="stock-main">${stock.name}</div><div class="stock-code">${stock.code} · ${stock.industry}</div></div></div></td><td class="price-cell">${quotesVisible() ? stock.price : '—'}</td><td class="${stock.trend === 'positive' ? 'change-positive' : 'change-negative'}">${quotesVisible() ? stock.change : '—'}</td><td>${currentProvider === 'demo' ? sparkline(stock.trend === 'negative') : '—'}</td><td>${currentProvider === 'demo' ? `<span class="ai-mini-badge ${stock.signalType}">✦ ${stock.signal}</span>` : '—'}</td><td><button class="row-menu remove-stock" data-remove-code="${stock.code}" aria-label="从自选删除">×</button></td></tr>`).join('') : '<tr><td colspan="6" class="empty-state">没有匹配的股票，换个关键词试试</td></tr>';
   els.body.querySelectorAll('tr[data-code]').forEach((row) => {
     row.addEventListener('click', () => selectStock(row.dataset.code));
     row.addEventListener('keydown', (event) => { if (event.key === 'Enter') selectStock(row.dataset.code); });
@@ -202,8 +215,8 @@ function renderPortfolio() {
     const numericPrice = Number(String(stock.price).replace(/,/g, ''));
     const pnl = Number.isFinite(numericPrice) ? Math.round((numericPrice - Number(holding.cost || 0)) * Number(holding.qty || 0)) : 0;
     const pnlClass = pnl >= 0 ? 'change-positive' : 'change-negative';
-    const displayPnl = pnl >= 0 ? `+${pnl.toLocaleString('zh-CN')}` : pnl.toLocaleString('zh-CN');
-    return `<tr><td><div class="stock-cell"><div class="stock-avatar ${stock.color}">${stock.initial}</div><div><div class="stock-main">${stock.name}</div><div class="stock-code">${stock.code}</div></div></div></td><td>${holding.qty} / ${Number(holding.cost || 0).toFixed(2)}</td><td class="price-cell">${stock.price}</td><td class="${pnlClass}">${displayPnl}</td><td><div class="position-bar"><span style="width:${Math.min(100, Number(holding.weight || 0))}%"></span></div><small>${Number(holding.weight || 0)}%</small></td><td><button class="row-menu portfolio-edit" data-portfolio-index="${index}" aria-label="编辑持仓">✎</button><button class="row-menu portfolio-remove" data-portfolio-remove="${index}" aria-label="删除持仓">×</button></td></tr>`;
+    const displayPnl = !quotesVisible() || !Number.isFinite(numericPrice) ? '—' : pnl >= 0 ? `+${pnl.toLocaleString('zh-CN')}` : pnl.toLocaleString('zh-CN');
+    return `<tr><td><div class="stock-cell"><div class="stock-avatar ${stock.color}">${stock.initial}</div><div><div class="stock-main">${stock.name}</div><div class="stock-code">${stock.code}</div></div></div></td><td>${holding.qty} / ${Number(holding.cost || 0).toFixed(2)}</td><td class="price-cell">${quotesVisible() ? stock.price : '—'}</td><td class="${pnlClass}">${displayPnl}</td><td><div class="position-bar"><span style="width:${Math.min(100, Number(holding.weight || 0))}%"></span></div><small>${Number(holding.weight || 0)}%</small></td><td><button class="row-menu portfolio-edit" data-portfolio-index="${index}" aria-label="编辑持仓">✎</button><button class="row-menu portfolio-remove" data-portfolio-remove="${index}" aria-label="删除持仓">×</button></td></tr>`;
   }).join('') : '<tr><td colspan="6" class="empty-state">暂未记录持仓，点击“记录持仓”开始</td></tr>';
   els.portfolioBody.querySelectorAll('.portfolio-edit').forEach((button) => button.addEventListener('click', () => openPortfolioModal(Number(button.dataset.portfolioIndex))));
   els.portfolioBody.querySelectorAll('.portfolio-remove').forEach((button) => button.addEventListener('click', () => { portfolioHoldings.splice(Number(button.dataset.portfolioRemove), 1); persistWorkspace(); renderPortfolio(); showToast('持仓已删除'); }));
@@ -308,16 +321,17 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 }
 
-function renderNewsItems(items, sourceLabel, providerId) {
+function renderNewsItems(items, sourceLabel, providerId, { empty = '接口返回 0 条资讯', time = dataUpdatedAt } = {}) {
   const tagClasses = { 公告: 'blue-tag', 行业: 'amber-tag', 机构: 'purple-tag', 资金: 'green-tag' };
   const list = document.getElementById('newsList');
   const normalizedItems = items.map((item, index) => normalizeAnnouncement(item, index));
   list.innerHTML = normalizedItems.length ? normalizedItems.map((item) => {
     const category = item.category || '资讯';
     return `<button class="news-item" data-news-id="${escapeHtml(item.id)}" data-news-origin="${escapeHtml(providerId)}" data-news-code="${escapeHtml(item.code)}" data-news-category="${escapeHtml(category)}" data-news-event="${escapeHtml(item.eventType)}" data-news-severity="${escapeHtml(item.severity)}" data-news-source="${escapeHtml(item.source)}" data-news-url="${escapeHtml(item.url)}" data-news-parser="${escapeHtml(item.parserStatus)}" data-news-published="${escapeHtml(item.publishedAt)}" data-news-title="${escapeHtml(item.title)}" data-news-body="${escapeHtml(item.body)}"><span class="news-time">${escapeHtml(item.time || item.publishedAt || '刚刚')}</span><span class="news-tag ${tagClasses[category] || 'blue-tag'}">${escapeHtml(category)}</span><span class="news-title">${escapeHtml(item.title)}</span><span class="news-arrow">↗</span></button>`;
-  }).join('') : '<div class="empty-state">接口返回 0 条资讯</div>';
+  }).join('') : `<div class="empty-state">${escapeHtml(empty)}</div>`;
+  document.querySelectorAll('.news-filter').forEach((button) => button.classList.toggle('is-active', button.dataset.newsFilter === 'all'));
   document.getElementById('newsCount').textContent = `${items.length} 条`;
-  document.querySelector('.news-footer').innerHTML = `<span class="source-dot"></span>来源：${escapeHtml(sourceLabel)} <span class="source-time">${dataUpdatedAt}</span>`;
+  document.querySelector('.news-footer').innerHTML = `<span class="source-dot"></span>来源：${escapeHtml(sourceLabel)} <span class="source-time">${escapeHtml(time)}</span>`;
   activeNews = normalizedItems;
   renderDailyReview();
   renderActionPlan();
@@ -328,33 +342,59 @@ function setDataStatus(text, state = 'ready') {
   const dot = state === 'error' ? '<span class="live-dot error-dot"></span>' : state === 'loading' ? '<span class="live-dot loading-dot"></span>' : '<span class="live-dot"></span>';
   els.dataStatus.innerHTML = `${dot}${text}`;
   els.dataStatus.classList.toggle('is-error', state === 'error');
-  els.dataStatus.title = state === 'error' ? '当前数据源不可用，页面保留最近一次成功数据。' : currentProvider === 'demo' ? '演示数据仅用于体验工作流，不代表实时行情。' : '数据来自已配置的 HTTP API，请核验接口字段与更新时间。';
+  els.dataStatus.title = state === 'error' ? '当前数据源不可用；如显示旧公告，会标注上次成功时间。' : currentProvider === 'demo' ? '演示数据仅用于体验工作流，不代表实时行情。' : '数据来自已配置的 HTTP API，请核验接口字段与更新时间。';
 }
 
 async function refreshData(providerId = currentProvider) {
   const version = ++refreshVersion;
+  if (providerId !== currentProvider) {
+    newsSnapshot = null;
+    quoteProvider = null;
+    activeMetric = 'all';
+    activeFilter = 'all';
+    els.metricFilter.value = 'all';
+    document.querySelectorAll('.tab-btn').forEach((item) => item.classList.toggle('is-active', item.dataset.filter === 'all'));
+  }
   currentProvider = providerId;
+  document.documentElement.dataset.provider = providerId;
+  closeNewsModal();
   const provider = providers[providerId] || providers.demo;
   setDataStatus('数据加载中…', 'loading');
+  if (newsSnapshot?.providerId !== providerId) {
+    renderNewsItems([], provider.label, providerId, { empty: '正在读取当前数据源…', time: '' });
+  }
+  renderWatchlist();
+  renderPortfolio();
   try {
     const result = await provider.load();
     if (version !== refreshVersion) return;
     if (!Array.isArray(result.stocks) || !result.stocks.length) throw new Error('数据源返回空结果。');
     stocks.splice(0, stocks.length, ...result.stocks);
-    dataUpdatedAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    dataUpdatedAt = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    quoteProvider = providerId;
     persistWorkspace();
     renderWatchlist();
     renderPortfolio();
-    if (Array.isArray(result.news)) renderNewsItems(result.news, result.source, providerId);
-    else if (providerId === 'http') renderNewsItems([], 'HTTP API 未配置 newsEndpoint', providerId);
+    if (Array.isArray(result.news)) {
+      newsSnapshot = { providerId, items: result.news, source: result.source, updatedAt: dataUpdatedAt };
+      renderNewsItems(result.news, result.source, providerId);
+    } else {
+      newsSnapshot = null;
+      renderNewsItems([], provider.label, providerId, { empty: '当前数据源未配置资讯接口。', time: '' });
+    }
     selectStock(stocks[0].code, false);
     setDataStatus(`${provider.label} · ${providerId === 'demo' ? '非实时样例' : '已更新'} · ${dataUpdatedAt}`);
     showToast(`${provider.label}已更新 · ${dataUpdatedAt}`);
   } catch (error) {
     if (version !== refreshVersion) return;
-    setDataStatus(`数据源不可用 · ${dataUpdatedAt}`, 'error');
-    if (providerId === 'http') renderNewsItems([], 'HTTP API 不可用', providerId);
-    showToast(error.message || '数据刷新失败，已保留上次数据');
+    const previous = newsSnapshot?.providerId === providerId ? newsSnapshot : null;
+    setDataStatus(previous ? '刷新失败 · 显示上次成功数据' : '当前数据源不可用', 'error');
+    if (previous) {
+      renderNewsItems(previous.items, previous.source, providerId, { time: `上次成功（北京时间）：${previous.updatedAt}`, empty: '上次成功查询返回 0 条资讯。' });
+    } else {
+      renderNewsItems([], provider.label, providerId, { empty: '当前数据源不可用，未显示演示或其他来源的资讯。', time: '' });
+    }
+    showToast(error.message || '数据刷新失败');
     if (providerId !== 'demo') { els.providerSelect.value = currentProvider; }
   }
 }
@@ -521,6 +561,7 @@ els.portfolioModal.addEventListener('click', (event) => { if (event.target === e
 document.querySelectorAll('.metric-card').forEach((card) => card.addEventListener('click', () => showToast(card.dataset.explain)));
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { closeModal(); closeNewsModal(); closeWatchModal(); closePortfolioModal(); } });
 
+document.documentElement.dataset.provider = currentProvider;
 renderWatchlist();
 renderPortfolio();
 if (currentProvider === 'demo') {
